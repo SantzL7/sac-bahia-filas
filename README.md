@@ -17,7 +17,7 @@ Protótipo de **Sistemas Distribuídos** (TDE — Parte 2, UNIFAN 2026.2) para e
 5. [API REST](#5-api-rest)
 6. [Testes](#6-testes)
 7. [Como o projeto atende ao barema](#7-como-o-projeto-atende-ao-barema)
-8. [AWS Secrets Manager (opcional)](#8-aws-secrets-manager-opcional)
+8. [AWS Secrets Manager](#8-aws-secrets-manager)
 9. [Estrutura do repositório](#9-estrutura-do-repositório)
 10. [Limitações conhecidas](#10-limitações-conhecidas)
 
@@ -230,13 +230,24 @@ Exemplo: `.\.venv\Scripts\python.exe scripts/burst.py`. Resultados registrados e
 | **C7** DevOps | Um comando para subir tudo, CI (testes, OpenAPI, build, gitleaks, `npm audit`), Terraform do Secrets Manager e Dependabot | `.github/`, `infra/terraform/` |
 | **C8** Demonstração | Roteiro da apresentação e dos testes de caos | [`docs/APRESENTACAO.md`](docs/APRESENTACAO.md) |
 
-## 8. AWS Secrets Manager (opcional)
+### Resposta ao feedback da Parte 1 (Equipe 4)
 
-O sistema **não depende da AWS**. Para demonstrar o isolamento de credenciais num gerenciador real:
+| Ponto levantado na avaliação da Parte 1 | Como foi resolvido | Prova |
+|---|---|---|
+| Substituir a leitura de filas por polling HTTP por eventos em tempo real | Padrão Outbox → RabbitMQ → exchange fanout → WebSocket. O cliente só consulta a API quando recebe um evento ou reconecta | `scripts/websocket_test.py`, `scripts/ws_flow_test.py`, comando `acompanhar` |
+| Integração multiplataforma Python/Node.js | Cliente Python (`requests` + `websocket-client`) consumindo a API Node.js pelo contrato OpenAPI, validado na CI | `openapi.yaml`, `cliente-python/main.py`, `scripts/smoke.py` |
+| Isolamento seguro de credenciais (Secrets Manager) | Segredo no AWS Secrets Manager criado por Terraform, usuário IAM de menor privilégio e leitura pela API na inicialização. Fora da nuvem, `.env` gerado localmente e nunca versionado | [Seção 8](#8-aws-secrets-manager), `docs/TESTES.md` |
 
+## 8. AWS Secrets Manager
+
+As credenciais da aplicação (`JWT_SECRET` e `STAFF_PASSWORD`) podem ser lidas do **AWS Secrets Manager** em vez do `.env`. Isso foi **validado com uma conta AWS real** (região `sa-east-1`): as duas réplicas registram `aws_secrets_loaded` ao iniciar (ver [`docs/TESTES.md`](docs/TESTES.md#aws-secrets-manager)). A demonstração local continua funcionando sem AWS.
+
+Como reproduzir:
+
+0. Crie um usuário IAM sem acesso ao console, anexe a política de menor privilégio [`infra/terraform/iam-terraform-policy.json`](infra/terraform/iam-terraform-policy.json) e configure-o com `aws configure --profile sac-admin`.
 1. Em `infra/terraform/`, rode `terraform init` e `terraform plan`. Só rode `terraform apply` depois de conferir custo e permissões. Isso cria o segredo e uma política IAM que só permite `GetSecretValue` nesse segredo.
 2. No console da AWS, grave no segredo um JSON com `JWT_SECRET` e `STAFF_PASSWORD`. **Não** coloque esse valor em arquivos versionados.
-3. No `.env`, defina `AWS_SECRET_ID=<ARN do segredo>` e `AWS_CONFIG_DIR=<sua pasta .aws>`. Depois suba com:
+3. No `.env`, defina `AWS_SECRET_ID=<ARN do segredo>`, `AWS_PROFILE=sac-admin` e `AWS_CONFIG_DIR=<sua pasta .aws>`. Depois suba com:
    ```powershell
    docker compose -f compose.yaml -f compose.aws.yaml up -d --build --scale api=2
    ```

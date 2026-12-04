@@ -28,6 +28,21 @@ Verificação manual no mesmo dia: uma requisição para um posto inexistente co
 
 Também validados: `npm run test:all` (4/4 testes unitários), `npm audit` sem vulnerabilidades, `compileall` dos scripts Python e `docker compose config -q`.
 
+## AWS Secrets Manager
+
+**Data:** 2026-12-03 · **Região:** `sa-east-1` · conta real (ID omitido).
+
+| Etapa | Resultado |
+|---|---|
+| Usuário IAM `sac-bahia-terraform`, sem acesso ao console, só com a política `iam-terraform-policy.json` | Criado |
+| `terraform plan` / `terraform apply` | `Plan: 2 to add, 0 to change, 0 to destroy` → `Apply complete! Resources: 2 added` (segredo `sac-bahia-tde-*` e política de leitura `sac-bahia-tde-read-*`) |
+| Gravação do valor (`JWT_SECRET`, `STAFF_PASSWORD`) | `put-secret-value` → versão `AWSCURRENT`; o arquivo temporário foi apagado e o valor nunca foi exibido nem versionado |
+| `node scripts/check-aws-secret.js` | `OK: Secrets Manager acessível; chaves JWT_SECRET e STAFF_PASSWORD presentes.` |
+| `docker compose -f compose.yaml -f compose.aws.yaml up -d --scale api=2` | As duas réplicas registraram `"message":"aws_secrets_loaded"` com o ARN do segredo |
+| `smoke.py`, `security_test.py` e `secrets_check.py` em modo AWS | PASS nos três |
+
+O estado do Terraform (`terraform.tfstate`) fica só na máquina local e está no `.gitignore`. Depois da avaliação, `terraform destroy` remove o segredo e a política.
+
 ## Integração contínua
 
 A cada push, o GitHub Actions executa: varredura de segredos (gitleaks), `npm ci` + testes, `npm audit` (falha em vulnerabilidade alta ou crítica), validação do `openapi.yaml`, compilação dos scripts Python, validação do Compose e build das imagens.
@@ -42,5 +57,5 @@ A cada push, o GitHub Actions executa: varredura de segredos (gitleaks), `npm ci
 
 ## Limitações dos testes
 
-- O teste de Secrets Manager com uma conta AWS real depende de credenciais válidas e não faz parte da execução acima.
+- Em modo AWS, a API usa o mesmo perfil IAM do Terraform. Em produção, a API teria uma identidade própria (por exemplo, uma role) com apenas a política de leitura `sac-bahia-tde-read-*`.
 - Os testes rodam numa única máquina; não houve teste em rede entre hosts físicos diferentes.

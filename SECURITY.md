@@ -7,7 +7,7 @@ Este repositório é um **protótipo acadêmico com dados simulados**. Ele não 
 - **Nenhuma credencial é versionada.** `scripts/setup_env.py` gera um `.env` local com senhas aleatórias (banco, RabbitMQ, segredo JWT e senha do atendente). O `.env` está no `.gitignore` e no `.dockerignore`.
 - `.env.example` contém apenas marcadores `CHANGE_ME`.
 - O `compose.yaml` se recusa a subir sem as variáveis obrigatórias (`${VAR:?...}`), o que evita senhas padrão.
-- Opcionalmente, `JWT_SECRET` e `STAFF_PASSWORD` podem vir do **AWS Secrets Manager** (ver README). O valor do segredo nunca é gravado no estado do Terraform.
+- `JWT_SECRET` e `STAFF_PASSWORD` podem vir do **AWS Secrets Manager**, validado com conta real (ver README, seção 8). O acesso usa um usuário IAM de menor privilégio, limitado aos recursos `sac-bahia-tde-*`. O valor do segredo nunca é gravado no estado do Terraform.
 - Tokens não precisam ser colados na linha de comando: o cliente lê `SAC_TOKEN` do ambiente.
 
 ## Controles implementados
