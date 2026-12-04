@@ -21,7 +21,7 @@ def parser_builder():
     sub.add_parser('postos',help='Listar postos')
     f=sub.add_parser('fila');f.add_argument('--posto',type=int,required=True)
     e=sub.add_parser('emitir');e.add_argument('--posto',type=int,required=True);e.add_argument('--categoria',choices=['NORMAL','PRIORITARIA'],default='NORMAL');e.add_argument('--chave',help='Idempotency-Key opcional')
-    l=sub.add_parser('login');l.add_argument('--posto',type=int,required=True);l.add_argument('--usuario',default='atendente');l.add_argument('--senha',help='Se omitida, pede senha sem ecoar')
+    lg=sub.add_parser('login');lg.add_argument('--posto',type=int,required=True);lg.add_argument('--usuario',default='atendente');lg.add_argument('--senha',help='Se omitida, pede senha sem ecoar')
     c=sub.add_parser('consultar');c.add_argument('--senha-id',required=True);c.add_argument('--token',default=os.getenv('SAC_TOKEN'))
     ch=sub.add_parser('chamar');ch.add_argument('--guiche',type=int,required=True);ch.add_argument('--token',default=os.getenv('SAC_TOKEN'))
     fin=sub.add_parser('finalizar');fin.add_argument('--senha-id',required=True);fin.add_argument('--token',default=os.getenv('SAC_TOKEN'))
@@ -87,6 +87,20 @@ def desenhar_painel(posto,info,ultimo_evento=None,aviso=None):
     print('\n'.join(saida),flush=True)
 
 
+def habilitar_ansi_windows():
+    """Ativa sequências ANSI (limpar tela) no console do Windows, sem chamar o shell."""
+    if os.name!='nt':return
+    try:
+        import ctypes
+        kernel32=ctypes.windll.kernel32
+        handle=kernel32.GetStdHandle(-11)
+        modo=ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle,ctypes.byref(modo)):
+            kernel32.SetConsoleMode(handle,modo.value|0x0004)
+    except (AttributeError,OSError):
+        pass
+
+
 def follow(args,verify):
     from websocket import create_connection, WebSocketTimeoutException
     if not args.token:raise RuntimeError('Informe --token ou variável SAC_TOKEN')
@@ -94,7 +108,7 @@ def follow(args,verify):
     protocol='wss' if parsed.scheme=='https' else 'ws'
     url=urlunsplit((protocol,parsed.netloc,'/ws','',''))
     painel=bool(args.senha_id) and not args.bruto
-    if painel and os.name=='nt':os.system('')  # habilita cores/limpeza de tela no console do Windows
+    if painel:habilitar_ansi_windows()
     print('Conectando ao canal de eventos; Ctrl+C encerra. Reconecta após falhas.')
     falhas=0
     aviso=None

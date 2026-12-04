@@ -27,14 +27,19 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run test:all
+      - name: Análise estática Node.js (ESLint)
+        run: npm run lint
       - name: Auditoria de dependências (vulnerabilidades altas/críticas)
         run: npm audit --omit=dev --audit-level=high
       - name: Validar contrato OpenAPI
         run: |
           python -m pip install --quiet openapi-spec-validator
           python -m openapi_spec_validator openapi.yaml
-      - name: Verificar scripts Python
-        run: python -m compileall -q cliente-python scripts
+      - name: Verificar e analisar scripts Python (compileall + ruff)
+        run: |
+          python -m compileall -q cliente-python scripts
+          python -m pip install --quiet ruff==0.8.4
+          ruff check cliente-python scripts
       - name: Validar sintaxe Compose
         run: |
           python scripts/setup_env.py --quiet

@@ -1,0 +1,17 @@
+# Análise estática do cliente Python e dos scripts de teste.
+target-version = "py310"
+line-length = 120
+
+[lint]
+# Erros reais (pyflakes), sintaxe, imports e práticas inseguras (bandit).
+select = ["F", "E4", "E7", "E9", "B", "S"]
+# E701/E702: o cliente usa instruções curtas na mesma linha por estilo.
+# S101: os scripts de teste usam assert de propósito.
+# S603/S607: os scripts chamam o docker CLI com argumentos fixos (sem shell).
+# S311: random é usado só para jitter de reconexão, não para segurança.
+# S501: verify=False só nos testes contra o certificado local autoassinado.
+ignore = ["E701", "E702", "S101", "S603", "S607", "S311", "S501"]
+
+[lint.per-file-ignores]
+# Os scripts de teste montam SQL só com UUIDs gerados por eles mesmos, executado via psql no contêiner local.
+"scripts/*" = ["S608"]

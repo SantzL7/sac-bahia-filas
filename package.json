@@ -8,8 +8,9 @@
     "start:api": "node api/src/server.js",
     "start:worker": "node worker/src/worker.js",
     "test": "node --test tests/*.test.js",
-    "check": "node --check api/src/server.js && node --check api/src/security.js && node --check api/src/rabbit.js && node --check worker/src/worker.js && node --check shared/core.js && node --check shared/log.js && node --check scripts/check-aws-secret.js",
-    "test:all": "npm run check && npm test"
+    "check": "node --check api/src/server.js && node --check api/src/security.js && node --check api/src/rabbit.js && node --check worker/src/worker.js && node --check shared/core.js && node --check shared/log.js && node --check shared/heartbeat.js && node --check scripts/check-aws-secret.js",
+    "test:all": "npm run check && npm test",
+    "lint": "eslint ."
   },
   "engines": {
     "node": ">=22"
@@ -21,5 +22,10 @@
     "jsonwebtoken": "9.0.2",
     "pg": "8.13.3",
     "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.17.0",
+    "eslint": "9.17.0",
+    "globals": "15.14.0"
   }
 }
