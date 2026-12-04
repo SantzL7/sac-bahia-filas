@@ -1,0 +1,22 @@
+# Só api/, worker/, shared/ e package*.json entram na imagem.
+.git
+.github
+.env
+.env.*
+.aws
+.venv
+node_modules
+__pycache__
+*.pyc
+*.zip
+*.log
+*.pem
+*.key
+docs
+scripts
+tests
+cliente-python
+database
+infra
+README.md
+SECURITY.md

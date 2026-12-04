@@ -1,0 +1,33 @@
+# Segredos e credenciais (nunca versionar)
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+*.crt
+*.p12
+secret-payload.json
+
+# Terraform
+infra/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+
+# Dependências e artefatos locais
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+evidencias-locais/
+
+# Editores e sistema operacional
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
