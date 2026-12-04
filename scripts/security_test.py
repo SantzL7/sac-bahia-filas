@@ -148,7 +148,8 @@ def main():
     try:
         r = requests.get('http://localhost/api/v1/postos', timeout=3)
         exposto = r.status_code == 200 and '"postos"' in r.text
-    except requests.ConnectionError:
+    except requests.RequestException:
+        # Recusa ou tempo esgotado: nada do projeto responde em HTTP puro.
         exposto = False
     assert not exposto, 'API respondeu em HTTP puro na porta 80'
     print('PASS: Compose não publica a porta 80; a API só responde via HTTPS/WSS (8443).')

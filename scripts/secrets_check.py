@@ -7,7 +7,8 @@ from testing import ROOT, local_env
 
 IGNORAR = {'.env', 'node_modules', '.venv', '.git', '__pycache__', '.pytest_cache',
            'evidencias-locais', 'postgres_data', 'rabbitmq_data'}
-CHAVES = ('DB_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'STAFF_PASSWORD')
+CHAVES = ('DB_PASSWORD', 'DB_API_PASSWORD', 'DB_WORKER_PASSWORD', 'RABBITMQ_PASSWORD',
+          'RABBITMQ_API_PASSWORD', 'RABBITMQ_WORKER_PASSWORD', 'JWT_SECRET', 'STAFF_PASSWORD')
 PADROES = {
     'chave AWS': re.compile(r'AKIA[0-9A-Z]{16}'),
     'segredo AWS': re.compile(r'aws_secret_access_key\s*=', re.I),
