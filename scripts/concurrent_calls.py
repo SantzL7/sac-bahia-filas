@@ -1,5 +1,6 @@
 """Teste de 2 chamadas simultâneas em guichês distintos do mesmo posto."""
-import sys,uuid,requests,urllib3
+import sys
+import urllib3
 from concurrent.futures import ThreadPoolExecutor
 from testing import issue,token,call
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)

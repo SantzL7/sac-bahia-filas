@@ -61,7 +61,7 @@ def recv_event(ws, correlation, tipo, timeout=30):
         try:
             msg = json.loads(ws.recv())
         except WebSocketTimeoutException:
-            raise AssertionError(f'{tipo} nao chegou em {timeout}s')
+            raise AssertionError(f'{tipo} nao chegou em {timeout}s') from None
         if msg.get('tipo') == 'FILA_ATUALIZADA' and msg.get('correlation_id') == correlation and msg.get('evento') == tipo:
             return msg
 

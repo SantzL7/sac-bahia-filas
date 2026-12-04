@@ -43,7 +43,7 @@ def recv_event(ws, correlation, tipo, timeout=25):
         try:
             msg = json.loads(ws.recv())
         except WebSocketTimeoutException:
-            raise AssertionError(f'{tipo} nao chegou em {timeout}s')
+            raise AssertionError(f'{tipo} nao chegou em {timeout}s') from None
         if msg.get('tipo') == 'FILA_ATUALIZADA' and msg.get('correlation_id') == correlation and msg.get('evento') == tipo:
             return msg
 
@@ -131,11 +131,12 @@ def main():
         info = wait_gateway()
         print('PASS: replica restaurada e gateway pronto:', info.get('node'))
         ps = run('docker', 'compose', 'ps', '--format', '{{.Name}} {{.Status}}').stdout
-        for name in ('sac-bahia-api-1', 'sac-bahia-api-2', 'sac-bahia-postgres-1',
-                     'sac-bahia-rabbitmq-1', 'sac-bahia-traefik-1', 'sac-bahia-worker-1'):
-            assert name in ps, ps
-        # Apenas api, postgres e rabbitmq declaram healthcheck no compose.yaml.
-        assert ps.count('healthy') == 4, ps
+        servicos = ('sac-bahia-api-1', 'sac-bahia-api-2', 'sac-bahia-postgres-1', 'sac-bahia-rabbitmq-1',
+                    'sac-bahia-traefik-1', 'sac-bahia-worker-1', 'sac-bahia-worker-2')
+        linhas = {linha.split(' ', 1)[0]: linha for linha in ps.splitlines() if linha.strip()}
+        for name in servicos:
+            # Todos os serviços do núcleo declaram healthcheck no compose.yaml.
+            assert name in linhas and '(healthy)' in linhas[name], ps
     print('WS_RECONNECT_OK')
 
 

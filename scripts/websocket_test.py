@@ -1,7 +1,11 @@
 """Testa a notificação do RabbitMQ entre API e cliente WebSocket."""
-import sys,uuid,json,ssl,time,requests,urllib3
+import sys
+import json
+import ssl
+import time
+import urllib3
 from websocket import create_connection
-from testing import BASE,issue,call
+from testing import BASE,issue
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 def main():

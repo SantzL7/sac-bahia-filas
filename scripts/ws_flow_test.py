@@ -58,7 +58,7 @@ def recv_event(ws, correlation, tipo, timeout=20):
         try:
             msg = json.loads(ws.recv())
         except WebSocketTimeoutException:
-            raise AssertionError(f'{tipo} nao chegou em {timeout}s')
+            raise AssertionError(f'{tipo} nao chegou em {timeout}s') from None
         if msg.get('tipo') == 'FILA_ATUALIZADA' and msg.get('correlation_id') == correlation and msg.get('evento') == tipo:
             return msg
 
@@ -111,6 +111,12 @@ def publish_duplicate(event_id):
 def main():
     staff = token(2)
     auth = {'Authorization': 'Bearer ' + staff}
+    # O teste precisa que a senha emitida seja a próxima: chama as senhas antigas do posto 2 antes.
+    antigas = call('GET', '/api/v1/postos/2/fila')['quantidade_aguardando']
+    for _ in range(antigas):
+        call('POST', '/api/v1/guiches/4/chamar', auth)
+    if antigas:
+        print(f'Fila do posto 2 esvaziada antes do teste ({antigas} senha(s) antigas chamadas no guichê 4).')
     ws1, node1 = connect_ws(staff)
     ws2, node2 = connect_ws(staff)
     print(f'Conexoes WS nos nos: {node1} / {node2}')

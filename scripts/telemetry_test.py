@@ -6,7 +6,7 @@ import requests
 
 URL = 'http://127.0.0.1:8081'
 SERVICOS = {
-    'sac-bahia-api-1', 'sac-bahia-api-2', 'sac-bahia-worker-1',
+    'sac-bahia-api-1', 'sac-bahia-api-2', 'sac-bahia-worker-1', 'sac-bahia-worker-2',
     'sac-bahia-postgres-1', 'sac-bahia-rabbitmq-1', 'sac-bahia-traefik-1',
 }
 

@@ -1,10 +1,10 @@
 """Smoke test reproduzível com saída PASS/FAIL e código de erro."""
 import sys
-import requests
 import uuid
 import urllib3
+from testing import call,issue,token
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-from testing import call,issue,token,BASE
 
 def main():
     postos=call('GET','/api/v1/postos')['postos'];assert len(postos)>=2

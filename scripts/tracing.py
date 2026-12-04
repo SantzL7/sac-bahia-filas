@@ -1,5 +1,8 @@
 """Dispara evento com Correlation ID; verifica traces nos logs agregados."""
-import sys,time,subprocess,uuid,json
+import sys
+import time
+import subprocess
+import uuid
 import urllib3
 from testing import issue
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
