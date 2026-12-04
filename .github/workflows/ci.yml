@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+# Menor privilégio: o pipeline só lê o repositório.
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Varredura de segredos (gitleaks, histórico completo)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --redact --verbose
+      - name: Instalar, verificar e testar Node.js
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:all
+      - name: Auditoria de dependências (vulnerabilidades altas/críticas)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Validar contrato OpenAPI
+        run: |
+          python -m pip install --quiet openapi-spec-validator
+          python -m openapi_spec_validator openapi.yaml
+      - name: Verificar scripts Python
+        run: python -m compileall -q cliente-python scripts
+      - name: Validar sintaxe Compose
+        run: |
+          python scripts/setup_env.py --quiet
+          docker compose config -q
+      - name: Build das imagens
+        run: docker compose build
