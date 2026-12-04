@@ -56,7 +56,10 @@ services:
       - traefik.http.routers.sac.rule=PathPrefix(`/api/`) || PathPrefix(`/health/`) || Path(`/ws`)
       - traefik.http.routers.sac.entrypoints=websecure
       - traefik.http.routers.sac.tls=true
-      - traefik.http.routers.sac.middlewares=sac-seguranca
+      - traefik.http.routers.sac.middlewares=sac-seguranca,sac-retry
+      # Se a réplica escolhida cair no meio da requisição, o Traefik tenta outra (seguro: emissão é idempotente).
+      - traefik.http.middlewares.sac-retry.retry.attempts=3
+      - traefik.http.middlewares.sac-retry.retry.initialInterval=100ms
       - traefik.http.middlewares.sac-seguranca.headers.stsSeconds=31536000
       - traefik.http.middlewares.sac-seguranca.headers.contentTypeNosniff=true
       - traefik.http.middlewares.sac-seguranca.headers.frameDeny=true
@@ -84,6 +87,16 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
+    # Duas instâncias competem pela outbox (FOR UPDATE SKIP LOCKED) e pela fila (deduplicação no banco).
+    deploy:
+      replicas: 2
+    healthcheck:
+      # Batimento cardíaco: o laço principal toca este arquivo a cada ciclo.
+      test: ["CMD", "node", "-e", "const s=require('fs').statSync('/tmp/worker-heartbeat');process.exit(Date.now()-s.mtimeMs<20000?0:1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     restart: unless-stopped
@@ -101,6 +114,15 @@ services:
       - --api.dashboard=false
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
+      # INFO registra quando uma réplica falha no health check e sai do balanceamento.
+      - --log.level=INFO
+      - --log.format=json
+      - --ping=true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     ports:
       - "127.0.0.1:8443:443"
     volumes:
