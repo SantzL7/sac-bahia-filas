@@ -4,29 +4,41 @@ Todos os testes de bancada ficam em `scripts/`, terminam com `PASS` ou `FAIL` e 
 
 ## Última execução completa
 
-**Data:** 2026-12-03 · **Ambiente:** Windows 11, Docker Desktop 29.7.2, 2 réplicas da API, PostgreSQL, RabbitMQ, Worker, Traefik e Dozzle. Todos os scripts terminaram com código de saída 0.
+**Data:** 2026-12-04 · **Ambiente:** Windows 11, Docker Desktop 29.7.2, modo AWS (segredos do Secrets Manager), 2 réplicas da API, **2 Workers**, PostgreSQL, RabbitMQ, Traefik e Dozzle, todos com health check `healthy`. Todos os scripts terminaram com código de saída 0.
 
 | Script | Resultado | Tempo |
 |---|---|---|
-| `smoke.py` | PASS: REST/contrato, idempotência, RBAC, consulta, chamada e finalização | 159 s |
-| `burst.py` | PASS: 60 emissões simultâneas, 60 IDs e números únicos | 3 s |
+| `smoke.py` | PASS: REST/contrato, idempotência, RBAC, consulta, chamada e finalização (com ~500 senhas na frente) | 573 s |
+| `burst.py 100` | PASS: 100 emissões simultâneas, 100 IDs e números únicos; **50/50** entre as réplicas | 5 s |
+| `burst.py` (60) | PASS: 60 emissões únicas; 30/30 entre as réplicas | 8 s |
+| `rajada_k6.js` (k6 0.55, 100 VUs) | 100/100 respostas `201`, 0 falhas | 1 s |
 | `concurrent_calls.py` | PASS: dois guichês chamaram senhas diferentes | 9 s |
 | `consistency_test.py` | PASS: mesma chave → mesma senha; payload divergente → 409 | 7 s |
-| `balancing.py` | PASS: as duas réplicas atenderam e aparecem nos logs JSON | 44 s |
-| `websocket_test.py` | PASS: `FILA_ATUALIZADA` entregue por WSS | 6 s |
+| `balancing.py` | PASS: DNS do Docker e as duas réplicas atendendo | 44 s |
+| `websocket_test.py` | PASS: `FILA_ATUALIZADA` entregue por WSS | 8 s |
 | `ws_flow_test.py` | PASS: eventos nas duas réplicas; entrega duplicada ignorada | 25 s |
+| `cli_idle_test.py` | PASS: cliente ocioso 15 s sem reconexão indevida | 24 s |
 | `tracing.py` | PASS: mesmo Correlation ID em API → Worker → duas réplicas | 11 s |
-| `security_test.py` | PASS: 401/403, JWT adulterado/expirado/`alg=none`, escopo de posto, WSS, TLS 1.3 | 42 s |
-| `dlq.py` | PASS: retentativas e mensagem encaminhada à DLQ | 15 s |
-| `chaos.py` | PASS: réplica derrubada, atendimento mantido e réplica restaurada | 36 s |
-| `ws_reconnect_test.py` | PASS: cliente WebSocket reconectou na outra réplica | 32 s |
-| `broker_chaos.py` | PASS: RabbitMQ fora do ar sem perda de senha; evento publicado na volta | 42 s |
+| `security_test.py` | PASS: 401/403, JWT adulterado/expirado/`alg=none`, escopo de posto, WSS, TLS 1.3 | 41 s |
+| `dlq.py` | PASS: retentativas com recuo e mensagem encaminhada à DLQ | 11 s |
+| `chaos.py` | PASS: réplica derrubada, emissão atendida durante a queda, réplica restaurada | 33 s |
+| `ws_reconnect_test.py` | PASS: cliente WebSocket reconectou na outra réplica; todos os serviços `healthy` | 32 s |
+| `broker_chaos.py` | PASS: RabbitMQ fora do ar sem perda de senha; evento publicado na volta | 39 s |
 | `circuit_breaker_test.py` | PASS: OPEN → HALF_OPEN → CLOSED e evento processado após a recuperação | 32 s |
-| `secrets_check.py` | PASS: nenhum segredo nos arquivos nem em 4.174 linhas de log | 5 s |
+| `telemetry_test.py` | PASS: Dozzle mostra os logs de todos os serviços, incluindo os 2 Workers | 1 s |
+| `secrets_check.py` | PASS: nenhum segredo em 65 arquivos nem em 6.495 linhas de log | 5 s |
 
-Verificação manual no mesmo dia: uma requisição para um posto inexistente com `X-Correlation-ID` próprio retornou `404` com os cabeçalhos HSTS, `nosniff`, `X-Frame-Options: DENY` e `Referrer-Policy`. O mesmo ID apareceu na resposta, no log JSON da API e no access log JSON do Traefik.
+**Testes manuais no mesmo dia:**
 
-Também validados: `npm run test:all` (4/4 testes unitários), `npm audit` sem vulnerabilidades, `compileall` dos scripts Python e `docker compose config -q`.
+- **Painel do cidadão:** a senha N007 foi acompanhada enquanto o atendente chamava senhas. O painel mostrou 2º → 1º → "SUA VEZ! Dirija-se ao guichê 2", atualizando só quando chegava um evento.
+- **Queda de um Worker:** com `sac-bahia-worker-1` parado, uma emissão foi publicada e processada pelo `worker-2` em menos de 1 s.
+- **Detector de falhas:** com uma API morta (`docker kill`), os outros três nós registraram `node_lost` em 15 a 20 s; quando ela voltou, registraram `node_joined`.
+- **Invariantes no banco** depois de toda a bancada com 2 Workers: 1.243 eventos, 0 pendentes, 0 sem processamento, 0 números duplicados, 0 senhas sem evento de emissão. Processamento dividido 178/176 entre os Workers.
+- **Análise estática:** `npm run lint` (ESLint) e `ruff check` sem apontamentos; `npm run test:all` 5/5.
+
+**Verificação de 2026-12-03:** uma requisição para um posto inexistente com `X-Correlation-ID` próprio retornou `404` com os cabeçalhos HSTS, `nosniff`, `X-Frame-Options: DENY` e `Referrer-Policy`. O mesmo ID apareceu na resposta, no log JSON da API e no access log JSON do Traefik.
+
+
 
 ## AWS Secrets Manager
 
@@ -45,7 +57,7 @@ O estado do Terraform (`terraform.tfstate`) fica só na máquina local e está n
 
 ## Integração contínua
 
-A cada push, o GitHub Actions executa: varredura de segredos (gitleaks), `npm ci` + testes, `npm audit` (falha em vulnerabilidade alta ou crítica), validação do `openapi.yaml`, compilação dos scripts Python, validação do Compose e build das imagens.
+A cada push, o GitHub Actions executa: varredura de segredos (gitleaks), `npm ci` + testes, ESLint, `npm audit` (falha em vulnerabilidade alta ou crítica), validação do `openapi.yaml`, compilação e ruff nos scripts Python, validação do Compose e build das imagens.
 
 ## Invariantes verificadas pelos scripts
 

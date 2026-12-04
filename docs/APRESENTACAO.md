@@ -7,7 +7,7 @@ Duração sugerida: 10 a 15 minutos de demonstração, mais a arguição.
 ```powershell
 docker compose up -d --build --scale api=2
 docker compose --profile observabilidade up -d logs
-docker compose ps        # 2 APIs, worker, postgres, rabbitmq, traefik e logs
+docker compose ps        # 2 APIs, 2 workers, postgres, rabbitmq, traefik e logs (todos healthy)
 function sac { .\.venv\Scripts\python.exe cliente-python/main.py --inseguro @args }
 ```
 
@@ -17,11 +17,11 @@ Abra três terminais (cidadão, atendente e scripts) e o Dozzle em `http://local
 
 | # | O que mostrar | Comando | O que explicar |
 |---|---|---|---|
-| 1 | Processos independentes | `docker compose ps` | 6 processos que só se comunicam pela rede; 2 réplicas da API |
+| 1 | Processos independentes | `docker compose ps` | 7 processos que só se comunicam pela rede: 2 APIs e 2 Workers |
 | 2 | Contrato e cliente Python | `sac postos`, `sac fila --posto 1` | REST + OpenAPI entre Python e Node |
-| 3 | Fluxo em tempo real | Terminal 1: `sac emitir` e `sac acompanhar`; terminal 2: `sac login`, `sac chamar`, `sac finalizar` | Evento via Outbox → RabbitMQ → fanout → WebSocket, sem polling |
+| 3 | Cidadão acompanhando a fila | Terminal 1: `sac emitir --posto 1`, depois `sac acompanhar --posto 1 --senha-id ...`; terminal 2: `sac login --posto 1` e `sac chamar --guiche 1` várias vezes | O painel mostra a posição caindo (3º → 2º → 1º) e "SUA VEZ! Dirija-se ao guichê 1": Outbox → RabbitMQ → fanout → WebSocket, sem polling |
 | 4 | Rastreamento | `py scripts/tracing.py` e busca do ID no Dozzle | O mesmo Correlation ID na API, no Worker e nas duas réplicas |
-| 5 | Carga e concorrência | `py scripts/burst.py`, `py scripts/concurrent_calls.py` | Trava transacional, `UNIQUE` e idempotência: nenhum número duplicado |
+| 5 | Carga e concorrência | `py scripts/burst.py 100`, `py scripts/concurrent_calls.py` | Trava transacional, `UNIQUE` e idempotência: nenhum número duplicado; o script mostra quantas requisições cada réplica atendeu |
 | 6 | Queda de nó | `py scripts/chaos.py` | O Traefik tira a réplica morta; senha emitida durante a queda |
 | 7 | Queda do broker | `py scripts/circuit_breaker_test.py` | Outbox segura o evento; Circuit Breaker OPEN → HALF_OPEN → CLOSED |
 | 8 | DLQ | `py scripts/dlq.py` | Retry limitado e mensagem envenenada isolada |
@@ -32,11 +32,20 @@ Abra três terminais (cidadão, atendente e scripts) e o Dozzle em `http://local
 ### Queda de nó (Chaos Node Kill)
 
 ```powershell
-docker compose ps api                         # anote o nome de uma réplica
 docker stop sac-bahia-api-1
 sac fila --posto 1                            # continua respondendo pela outra réplica
 sac emitir --posto 1
-docker start sac-bahia-api-1                  # a réplica volta para o balanceamento
+docker compose logs --since 1m api worker | Select-String node_lost   # perda detectada em ~15 s
+docker start sac-bahia-api-1                  # volta ao balanceamento; os outros registram node_joined
+```
+
+Se o professor derrubar o **nó de processamento** (Worker):
+
+```powershell
+docker stop sac-bahia-worker-1
+sac emitir --posto 1                          # o painel do cidadão continua atualizando
+docker compose logs --since 1m worker | Select-String "event_processed|node_lost"   # worker-2 assumiu
+docker start sac-bahia-worker-1
 ```
 
 Também vale derrubar o broker (`docker compose stop rabbitmq`): a emissão continua funcionando, o Worker registra `circuit_opened` e, depois de `docker compose start rabbitmq`, publica os eventos pendentes.
@@ -44,11 +53,16 @@ Também vale derrubar o broker (`docker compose stop rabbitmq`): a emissão cont
 ### Rajada concorrente (Burst Load Test)
 
 ```powershell
-py scripts/burst.py               # 60 requisições simultâneas
-docker compose logs --tail=40 api # as duas réplicas aparecem nos logs
+py scripts/burst.py 100           # 100 requisições simultâneas + divisão por réplica
 ```
 
-O script confere no próprio resultado que todos os números e IDs são únicos.
+O script confere que todos os números e IDs são únicos e mostra quantas requisições cada réplica atendeu (no último teste, 50/50).
+
+Se o professor quiser usar a **própria ferramenta**, avise antes: cada POST de emissão precisa de um `Idempotency-Key` diferente (8 a 128 caracteres `[A-Za-z0-9_-]`). Sem esse cabeçalho a API responde `400`, e isso é proposital: é o mecanismo que impede senha duplicada quando um cliente reenvia. Com k6, sem instalar nada:
+
+```powershell
+Get-Content scripts/rajada_k6.js | docker run --rm -i -e SAC_URL=https://host.docker.internal:8443 grafana/k6:0.55.0 run -
+```
 
 ### Rastreamento ponta a ponta (Tracing Audit)
 
@@ -91,6 +105,10 @@ Todos devem conseguir explicar o caminho completo de uma senha, porque a arguiç
 **Como os serviços se encontram?** Pelo DNS do Docker (`postgres`, `rabbitmq`) e pela descoberta do Traefik, que lê as labels dos contêineres e adiciona ou remove réplicas sozinho.
 
 **O que acontece se o banco cair?** A API responde `503` com Correlation ID, sem travar. O banco é um ponto único de falha assumido; a solução seria replicação (por exemplo, primário + réplica com failover).
+
+**Como o sistema percebe que um nó caiu?** Por dois mecanismos. O Traefik consulta `/health/ready` de cada réplica a cada 5 s e tira do tráfego quem não responde. Além disso, cada API e Worker publica um batimento (heartbeat) a cada 5 s no RabbitMQ; quem fica 15 s sem bater é registrado como `node_lost` pelos outros. É um detector por timeout: um nó só lento pode ser suspeito por engano, por isso ele só registra e não toma decisões.
+
+**O que é o recuo exponencial com jitter?** Depois de cada falha, a espera antes de tentar de novo dobra (0,5 s, 1 s, 2 s...) até um limite, com um sorteio entre a metade e o total. Isso evita martelar um serviço que está fora e impede que todas as réplicas reconectem no mesmo instante quando ele volta.
 
 **Como funciona o Circuit Breaker?** Depois de 3 falhas seguidas ao publicar, o Worker para de tentar por 6 s (OPEN), faz uma tentativa de teste (HALF_OPEN) e volta ao normal se der certo (CLOSED). Isso evita martelar um broker que está fora.
 

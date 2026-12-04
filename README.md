@@ -40,7 +40,7 @@ flowchart LR
   A2 -.->|"WebSocket"| C
 ```
 
-São **seis processos independentes**, que só conversam pela rede:
+São **sete processos independentes** (duas APIs e dois Workers), que só conversam pela rede:
 
 | Componente | Tecnologia | Papel |
 |---|---|---|
@@ -48,7 +48,7 @@ São **seis processos independentes**, que só conversam pela rede:
 | Gateway | Traefik v3 | Termina TLS, descobre as réplicas da API pelo Docker e balanceia a carga |
 | API (×2) | Node.js 22 + Express + `ws` | Regras de negócio REST, autenticação JWT e envio de eventos via WebSocket |
 | Banco | PostgreSQL 16 | Senhas, filas, guichês e tabela de eventos (*outbox*) |
-| Worker | Node.js 22 | Publica a outbox no RabbitMQ, processa eventos, faz retry/DLQ e tem Circuit Breaker |
+| Worker (×2) | Node.js 22 | Publica a outbox no RabbitMQ, processa eventos, faz retry/DLQ e tem Circuit Breaker. As duas instâncias competem pelo trabalho sem duplicar |
 | Broker | RabbitMQ 3.13 | Filas duráveis, fila de retentativa, fila de mensagens mortas (DLQ) e fanout |
 
 **Redes:** `public` (gateway ↔ API) e `backend` (API/Worker ↔ banco/broker). A rede `backend` é **interna**: banco e broker não ficam acessíveis de fora. Os serviços se encontram pelo **DNS interno do Docker** (`postgres`, `rabbitmq`); não há IP fixo no código.
@@ -87,6 +87,7 @@ Ideias principais:
 - **Padrão Outbox:** senha e evento são gravados na **mesma transação**. Se o RabbitMQ cair, o evento espera no banco e é publicado quando o broker volta.
 - **Consistência eventual nas notificações:** o WebSocket só avisa que algo mudou; o cliente confirma o estado pela API REST.
 - **Correlation ID:** cada requisição recebe um `X-Correlation-ID`, que passa pela API, pelo evento, pelo Worker e pelas duas réplicas.
+- **Detector de falhas por heartbeat:** cada nó publica um batimento a cada 5 s no RabbitMQ. Se um nó fica 15 s sem bater, os outros registram `node_lost`; quando ele volta, registram `node_joined`.
 
 ## 3. Como executar
 
@@ -152,8 +153,23 @@ Guarde o token numa variável de ambiente para não colá-lo em todo comando:
 ```powershell
 $env:SAC_TOKEN = "TOKEN_DO_CIDADAO"
 sac consultar --senha-id "UUID_DA_SENHA"
-sac acompanhar --posto 1 --senha-id "UUID_DA_SENHA"   # fica escutando o WebSocket
+sac acompanhar --posto 1 --senha-id "UUID_DA_SENHA"   # painel com posição e espera em tempo real
 ```
+
+O `acompanhar` abre o **painel do cidadão**, redesenhado a cada evento recebido pelo WebSocket:
+
+```text
+┌───────── SAC Bahia · Posto 1 ──────────┐
+│ Sua senha:   N042 (normal)             │
+│ Posição:     3º na fila                │
+│ Espera:      ~12 min                   │
+│ Status:      AGUARDANDO                │
+│ Atualizado:  21:40:12 · via WebSocket  │
+│ Último evento: senha chamada no guichê │
+└────────────────────────────────────────┘
+```
+
+A cada senha chamada, a posição cai na hora. Quando chega a vez, o painel mostra **"SUA VEZ! Dirija-se ao guichê N"**. Use `--bruto` para ver os eventos em JSON.
 
 **Atendente** (em outro terminal; a senha é pedida sem aparecer na tela):
 
@@ -192,7 +208,9 @@ Códigos de erro: `400` (entrada inválida), `401` (sem token ou token inválido
 ```powershell
 npm ci
 npm run test:all                     # sintaxe dos serviços + testes unitários do núcleo
+npm run lint                         # análise estática (ESLint)
 py -m compileall -q cliente-python scripts
+ruff check cliente-python scripts    # análise estática Python (pip install ruff)
 ```
 
 **Testes de bancada** (com o sistema rodando e `--scale api=2`). Cada script termina com `PASS` ou `FAIL` e altera apenas os dados simulados.
@@ -200,7 +218,8 @@ py -m compileall -q cliente-python scripts
 | Script | O que comprova |
 |---|---|
 | `smoke.py` | Fluxo completo: emitir, consultar, chamar, finalizar, idempotência e RBAC |
-| `burst.py` | 60 emissões simultâneas sem número ou ID duplicado |
+| `burst.py [N]` | N emissões simultâneas (padrão 60; use 100) sem número ou ID duplicado, mostrando quantas cada réplica atendeu |
+| `rajada_k6.js` | A mesma rajada com k6 (100 usuários virtuais), cada requisição com sua `Idempotency-Key` |
 | `concurrent_calls.py` | Dois guichês chamando ao mesmo tempo nunca pegam a mesma senha |
 | `consistency_test.py` | Idempotência sob requisições paralelas |
 | `balancing.py` | DNS do Docker e distribuição entre as duas réplicas |
@@ -215,19 +234,24 @@ py -m compileall -q cliente-python scripts
 | `secrets_check.py` | Nenhum segredo em arquivos versionados nem nos logs |
 | `telemetry_test.py` | Dozzle mostrando os logs de todos os serviços |
 
-Exemplo: `.\.venv\Scripts\python.exe scripts/burst.py`. Resultados registrados e roteiro dos testes de caos: [`docs/TESTES.md`](docs/TESTES.md).
+Exemplo: `.\.venv\Scripts\python.exe scripts/burst.py 100`. Resultados registrados e roteiro dos testes de caos: [`docs/TESTES.md`](docs/TESTES.md).
+
+> **Rajada com outra ferramenta (Postman, k6, autocannon):** a emissão exige o cabeçalho `Idempotency-Key`, com 8 a 128 caracteres `[A-Za-z0-9_-]` e **um valor diferente por requisição**. Sem ele, a API responde `400` de propósito. Repetir a mesma chave devolve a mesma senha, e é isso que impede duplicação quando o cliente reenvia. Exemplo com k6 pelo Docker:
+> ```powershell
+> Get-Content scripts/rajada_k6.js | docker run --rm -i -e SAC_URL=https://host.docker.internal:8443 grafana/k6:0.55.0 run -
+> ```
 
 ## 7. Como o projeto atende ao barema
 
 | Critério | Como é atendido | Onde ver |
 |---|---|---|
 | **C1** Comunicação | REST com contrato OpenAPI (Python ↔ Node), mensageria AMQP (RabbitMQ) e WebSocket no lugar de polling; timeouts e reconexão automática | `openapi.yaml`, `worker/src/worker.js`, `websocket_test.py` |
-| **C2** Concorrência e carga | 2 réplicas balanceadas pelo Traefik, pool de conexões, trava transacional + `UNIQUE` + idempotência | `burst.py`, `concurrent_calls.py`, `balancing.py` |
-| **C3** Tolerância a falhas | Outbox, retry com TTL, DLQ, **Circuit Breaker**, health checks e reinício automático; consistência forte no banco e eventual nas notificações | `chaos.py`, `broker_chaos.py`, `dlq.py`, `circuit_breaker_test.py` |
+| **C2** Concorrência e carga | 2 réplicas da API balanceadas pelo Traefik e 2 Workers competindo pela fila (`SKIP LOCKED` + deduplicação), pool de conexões, trava transacional + `UNIQUE` + idempotência | `burst.py 100`, `concurrent_calls.py`, `balancing.py` |
+| **C3** Tolerância a falhas | Outbox, **retry com recuo exponencial e jitter**, DLQ, **Circuit Breaker**, retry no gateway, **detector de falhas por heartbeat**, health checks em todos os serviços; consistência forte no banco e eventual nas notificações | `chaos.py`, `broker_chaos.py`, `dlq.py`, `circuit_breaker_test.py` |
 | **C4** Nomes e roteamento | DNS do Docker; Traefik descobre as réplicas dinamicamente pelas labels e roteia por caminho (`/api`, `/health`, `/ws`) | `compose.yaml`, `balancing.py` |
 | **C5** Segurança | TLS 1.3, JWT + RBAC por posto, rede interna isolada, segredos fora do Git, Secrets Manager opcional, contêineres sem privilégios | [`SECURITY.md`](SECURITY.md), `security_test.py` |
 | **C6** Observabilidade | Logs JSON com nível, serviço e `correlation_id` propagado ponta a ponta; logs centralizados no Dozzle; access log JSON do Traefik | `tracing.py`, `telemetry_test.py` |
-| **C7** DevOps | Um comando para subir tudo, CI (testes, OpenAPI, build, gitleaks, `npm audit`), Terraform do Secrets Manager e Dependabot | `.github/`, `infra/terraform/` |
+| **C7** DevOps | Um comando para subir tudo, CI (testes, ESLint, ruff, OpenAPI, build, gitleaks, `npm audit`), Terraform do Secrets Manager e Dependabot | `.github/`, `infra/terraform/` |
 | **C8** Demonstração | Roteiro da apresentação e dos testes de caos | [`docs/APRESENTACAO.md`](docs/APRESENTACAO.md) |
 
 ### Resposta ao feedback da Parte 1 (Equipe 4)
