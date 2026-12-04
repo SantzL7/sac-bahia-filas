@@ -55,9 +55,25 @@ Todos os testes de bancada ficam em `scripts/`, terminam com `PASS` ou `FAIL` e 
 
 O estado do Terraform (`terraform.tfstate`) fica só na máquina local e está no `.gitignore`. Depois da avaliação, `terraform destroy` remove o segredo e a política.
 
+## Menor privilégio entre serviços
+
+**Data:** 2026-12-04. Depois da troca para usuários restritos (`sac_api` e `sac_worker` no PostgreSQL e no RabbitMQ), a bancada inteira rodou de novo: **18 de 18 scripts com PASS**, incluindo `smoke`, `burst`, caos, DLQ, circuit breaker e tracing. Invariantes no banco ao final: 1.479 eventos, 0 pendentes, 0 sem processamento, 0 números duplicados.
+
+`scripts/privilege_test.py`, com 15 verificações, todas PASS:
+
+| Usuário | Barrado em | Consegue |
+|---|---|---|
+| `sac_api` (PostgreSQL) | apagar senhas; alterar o número de uma senha (coluna não liberada); ler `eventos_processados`; criar tabelas | conectar sem ser superusuário; ler senhas |
+| `sac_worker` (PostgreSQL) | ler os dados das senhas; apagar a outbox | conectar sem ser superusuário; ler a outbox |
+| `sac_api` (RabbitMQ) | publicar em `sac.events` (`ACCESS_REFUSED` 403); entrar no painel de administração (401) | escutar notificações e heartbeats |
+| `sac_worker` (RabbitMQ) | entrar no painel de administração (401) | todo o fluxo `sac.*` |
+
 ## Integração contínua
 
-A cada push, o GitHub Actions executa: varredura de segredos (gitleaks), `npm ci` + testes, ESLint, `npm audit` (falha em vulnerabilidade alta ou crítica), validação do `openapi.yaml`, compilação e ruff nos scripts Python, validação do Compose e build das imagens.
+A CI do GitHub Actions tem duas etapas:
+
+- **`validar`**, a cada push: varredura de segredos (gitleaks), `npm ci` + testes unitários, ESLint, `npm audit` (falha em vulnerabilidade alta ou crítica), validação do `openapi.yaml`, compilação e ruff nos scripts Python, validação do Compose e build das imagens.
+- **`ponta-a-ponta`**, depois da `validar`: sobe o sistema completo no runner (2 APIs, 2 Workers, PostgreSQL, RabbitMQ e Traefik, com credenciais efêmeras), espera todos ficarem saudáveis e roda `smoke`, `privilege_test`, `burst 100`, `concurrent_calls`, `consistency_test`, `security_test`, `websocket_test`, `ws_flow_test`, `tracing`, `chaos`, `ws_reconnect_test`, `broker_chaos`, `circuit_breaker_test` e `dlq`. Em caso de falha, publica os logs dos serviços.
 
 ## Invariantes verificadas pelos scripts
 

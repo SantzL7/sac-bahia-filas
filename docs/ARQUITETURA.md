@@ -84,6 +84,13 @@ Cada API e cada Worker publica um batimento a cada 5 s no exchange `sac.heartbea
 
 Resumo em [`SECURITY.md`](../SECURITY.md). Pontos principais: TLS 1.3 no gateway, JWT com papéis `CIDADAO` e `ATENDENTE` limitados por senha e por posto, rede `backend` interna, segredos fora do Git (com opção de AWS Secrets Manager) e contêineres sem privilégios.
 
+**Menor privilégio entre serviços.** A cada `docker compose up`, dois serviços de inicialização rodam antes da API e do Worker e terminam:
+
+- `db-init` executa `database/03-roles.sql` e cria os papéis `sac_api` e `sac_worker`, sem superusuário e com permissões só nas tabelas e colunas usadas. Por exemplo, a API pode mudar `status` de uma senha, mas não o `numero`.
+- `rabbit-init` executa `infra/rabbitmq/init-users.sh` e cria os usuários `sac_api` e `sac_worker` com permissões por expressão regular. A API só escuta `sac.notifications` e `sac.heartbeat`; o Worker é dono do fluxo `sac.*`.
+
+O administrador `sac` só é usado por esses inicializadores e pela operação. Se uma credencial de serviço vazar, o estrago fica limitado ao que aquele serviço já fazia. `scripts/privilege_test.py` comprova as restrições.
+
 ## 8. Custos e nuvem
 
 A demonstração roda 100% local. A única integração com a nuvem é o Secrets Manager, criado por Terraform (segredo + política IAM só de leitura). Não há VPC, RDS, balanceador ou autoescala na AWS neste protótipo.

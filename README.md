@@ -93,7 +93,7 @@ Ideias principais:
 
 **Pré-requisitos:** Docker Desktop (Compose v2) e Python 3.10+. A primeira execução baixa imagens e pacotes e precisa de internet. Nenhuma conta de nuvem é necessária.
 
-**1. Gerar as credenciais locais** (uma vez; cria um `.env` com senhas aleatórias e mostra a senha do atendente):
+**1. Gerar as credenciais locais** (cria um `.env` com senhas aleatórias e mostra a senha do atendente; se o `.env` já existir, só acrescenta as chaves que faltam):
 
 ```powershell
 py scripts/setup_env.py
@@ -203,7 +203,7 @@ Códigos de erro: `400` (entrada inválida), `401` (sem token ou token inválido
 
 ## 6. Testes
 
-**Sem Docker** (rodam na CI):
+**Sem Docker** (rodam na CI, etapa `validar`):
 
 ```powershell
 npm ci
@@ -213,7 +213,7 @@ py -m compileall -q cliente-python scripts
 ruff check cliente-python scripts    # análise estática Python (pip install ruff)
 ```
 
-**Testes de bancada** (com o sistema rodando e `--scale api=2`). Cada script termina com `PASS` ou `FAIL` e altera apenas os dados simulados.
+**Testes de bancada** (com o sistema rodando e `--scale api=2`). Cada script termina com `PASS` ou `FAIL` e altera apenas os dados simulados. A CI também roda a maioria deles na etapa `ponta-a-ponta`, que sobe o sistema completo no runner do GitHub.
 
 | Script | O que comprova |
 |---|---|
@@ -231,6 +231,7 @@ ruff check cliente-python scripts    # análise estática Python (pip install ru
 | `dlq.py` | Mensagem inválida: duas retentativas e depois DLQ |
 | `tracing.py` | Mesmo Correlation ID na API, no Worker e nas duas réplicas |
 | `security_test.py` | 401/403, JWT adulterado/expirado/`alg=none`, escopo de posto, WSS e TLS |
+| `privilege_test.py` | Menor privilégio: API e Worker barrados no que não precisam (apagar, ler tabelas alheias, publicar eventos, painel do RabbitMQ) |
 | `secrets_check.py` | Nenhum segredo em arquivos versionados nem nos logs |
 | `telemetry_test.py` | Dozzle mostrando os logs de todos os serviços |
 
@@ -249,9 +250,9 @@ Exemplo: `.\.venv\Scripts\python.exe scripts/burst.py 100`. Resultados registrad
 | **C2** Concorrência e carga | 2 réplicas da API balanceadas pelo Traefik e 2 Workers competindo pela fila (`SKIP LOCKED` + deduplicação), pool de conexões, trava transacional + `UNIQUE` + idempotência | `burst.py 100`, `concurrent_calls.py`, `balancing.py` |
 | **C3** Tolerância a falhas | Outbox, **retry com recuo exponencial e jitter**, DLQ, **Circuit Breaker**, retry no gateway, **detector de falhas por heartbeat**, health checks em todos os serviços; consistência forte no banco e eventual nas notificações | `chaos.py`, `broker_chaos.py`, `dlq.py`, `circuit_breaker_test.py` |
 | **C4** Nomes e roteamento | DNS do Docker; Traefik descobre as réplicas dinamicamente pelas labels e roteia por caminho (`/api`, `/health`, `/ws`) | `compose.yaml`, `balancing.py` |
-| **C5** Segurança | TLS 1.3, JWT + RBAC por posto, rede interna isolada, segredos fora do Git, Secrets Manager opcional, contêineres sem privilégios | [`SECURITY.md`](SECURITY.md), `security_test.py` |
+| **C5** Segurança | TLS 1.3, JWT + RBAC por posto, rede interna isolada, segredos fora do Git e no **AWS Secrets Manager**, **usuários restritos por serviço** no PostgreSQL e no RabbitMQ, contêineres sem privilégios | [`SECURITY.md`](SECURITY.md), `security_test.py`, `privilege_test.py` |
 | **C6** Observabilidade | Logs JSON com nível, serviço e `correlation_id` propagado ponta a ponta; logs centralizados no Dozzle; access log JSON do Traefik | `tracing.py`, `telemetry_test.py` |
-| **C7** DevOps | Um comando para subir tudo, CI (testes, ESLint, ruff, OpenAPI, build, gitleaks, `npm audit`), Terraform do Secrets Manager e Dependabot | `.github/`, `infra/terraform/` |
+| **C7** DevOps | Um comando para subir tudo, CI em duas etapas (validação estática e **testes de ponta a ponta com o sistema inteiro no ar**), Terraform do Secrets Manager e Dependabot | `.github/`, `infra/terraform/` |
 | **C8** Demonstração | Roteiro da apresentação e dos testes de caos | [`docs/APRESENTACAO.md`](docs/APRESENTACAO.md) |
 
 ### Resposta ao feedback da Parte 1 (Equipe 4)
@@ -284,10 +285,11 @@ api/src/            API REST + WebSocket (server.js, security.js, rabbit.js)
 worker/src/         Worker: relay da outbox, consumidor, retry/DLQ e Circuit Breaker
 shared/             Regras de negócio puras e logger JSON
 cliente-python/     Cliente de linha de comando
-database/           Esquema SQL e dados simulados
+database/           Esquema SQL, dados simulados e papéis restritos (03-roles.sql)
 scripts/            Testes de bancada (carga, caos, tracing, segurança)
 tests/              Testes unitários
 infra/terraform/    Secrets Manager + política IAM mínima
+infra/rabbitmq/     Criação dos usuários restritos do RabbitMQ
 docs/               Arquitetura, requisitos, testes e roteiro da apresentação
 openapi.yaml        Contrato da API
 compose.yaml        Orquestração local (compose.aws.yaml para o modo AWS)
