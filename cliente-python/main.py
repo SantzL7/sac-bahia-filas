@@ -4,6 +4,7 @@ A opção --inseguro é exclusiva para o certificado de desenvolvimento do Traef
 import argparse
 import json
 import os
+import random
 import ssl
 import sys
 import time
@@ -24,7 +25,7 @@ def parser_builder():
     c=sub.add_parser('consultar');c.add_argument('--senha-id',required=True);c.add_argument('--token',default=os.getenv('SAC_TOKEN'))
     ch=sub.add_parser('chamar');ch.add_argument('--guiche',type=int,required=True);ch.add_argument('--token',default=os.getenv('SAC_TOKEN'))
     fin=sub.add_parser('finalizar');fin.add_argument('--senha-id',required=True);fin.add_argument('--token',default=os.getenv('SAC_TOKEN'))
-    a=sub.add_parser('acompanhar');a.add_argument('--posto',type=int,required=True);a.add_argument('--token',default=os.getenv('SAC_TOKEN'));a.add_argument('--senha-id',help='Se informado, consulta estado após cada evento')
+    a=sub.add_parser('acompanhar');a.add_argument('--posto',type=int,required=True);a.add_argument('--token',default=os.getenv('SAC_TOKEN'));a.add_argument('--senha-id',help='Se informado, mostra o painel da senha (posição e espera) atualizado a cada evento');a.add_argument('--bruto',action='store_true',help='Mostra eventos e estado em JSON em vez do painel')
     return p
 
 
@@ -42,26 +43,78 @@ def call(base,method,path,token=None,payload=None,headers=None,verify=True):
     return data
 
 
+def backoff(tentativa,base=1.0,limite=15.0):
+    """Recuo exponencial com jitter: 1s, 2s, 4s... até o limite, com variação aleatória."""
+    atraso=min(limite,base*(2**tentativa))
+    return random.uniform(atraso/2,atraso)
+
+
+NOMES_EVENTO={'SENHA_EMITIDA':'nova senha emitida','SENHA_CHAMADA':'senha chamada no guichê',
+              'SENHA_FINALIZADA':'atendimento finalizado'}
+
+
+def codigo_senha(info):
+    prefixo='P' if info.get('categoria')=='PRIORITARIA' else 'N'
+    return f"{prefixo}{int(info.get('numero') or 0):03d}"
+
+
+def desenhar_painel(posto,info,ultimo_evento=None,aviso=None):
+    """Tela do cidadão: redesenhada a cada evento recebido pelo WebSocket."""
+    status=info.get('status')
+    linhas=[f"Sua senha:   {codigo_senha(info)} ({info.get('categoria','').lower()})"]
+    if status=='AGUARDANDO':
+        espera=info.get('tempo_espera_minutos')
+        linhas+=[f"Posição:     {info.get('posicao')}º na fila",
+                 f"Espera:      ~{espera} min" if espera is not None else 'Espera:      calculando (nenhum guichê ativo)',
+                 'Status:      AGUARDANDO']
+    elif status=='CHAMADA':
+        linhas+=['', f">>> SUA VEZ! Dirija-se ao guichê {info.get('guiche_id')} <<<", '']
+    else:
+        linhas+=['', 'Atendimento finalizado. Obrigado!', '']
+    linhas.append(f"Atualizado:  {time.strftime('%H:%M:%S')} · via WebSocket")
+    if ultimo_evento:
+        linhas.append(f"Último evento: {NOMES_EVENTO.get(ultimo_evento.get('evento'),ultimo_evento.get('evento'))}")
+    titulo=f' SAC Bahia · Posto {posto} '
+    largura=max(len(titulo)+4,*(len(linha) for linha in linhas))+2
+    saida=['\033[2J\033[H┌'+titulo.center(largura,'─')+'┐']
+    saida+=[f'│ {linha.ljust(largura-2)} │' for linha in linhas]
+    saida.append('└'+'─'*largura+'┘')
+    if ultimo_evento:
+        saida.append(f"correlation_id: {ultimo_evento.get('correlation_id')}")
+    if aviso:saida.append(aviso)
+    saida.append('Ctrl+C encerra.')
+    if status=='CHAMADA':saida[-1]+='\a'
+    print('\n'.join(saida),flush=True)
+
+
 def follow(args,verify):
     from websocket import create_connection, WebSocketTimeoutException
     if not args.token:raise RuntimeError('Informe --token ou variável SAC_TOKEN')
     parsed=urlsplit(args.url)
     protocol='wss' if parsed.scheme=='https' else 'ws'
     url=urlunsplit((protocol,parsed.netloc,'/ws','',''))
+    painel=bool(args.senha_id) and not args.bruto
+    if painel and os.name=='nt':os.system('')  # habilita cores/limpeza de tela no console do Windows
     print('Conectando ao canal de eventos; Ctrl+C encerra. Reconecta após falhas.')
+    falhas=0
+    aviso=None
     while True:
         try:
             kwargs={'header':[f'Authorization: Bearer {args.token}'],'timeout':8}
             if protocol=='wss' and not verify:
                 kwargs['sslopt']={'cert_reqs':ssl.CERT_NONE,'check_hostname':False}
             ws=create_connection(url,**kwargs)
+            falhas=0
             try:
                 # O timeout acima vale para o handshake; depois disso a espera
                 # por eventos pode ficar ociosa sem ser tratada como falha.
                 ws.settimeout(60)
                 # Não há polling HTTP; a consulta ocorre apenas após evento ou reconexão.
                 if args.senha_id:
-                    print(json.dumps(call(args.url,'GET',f'/api/v1/senhas/{args.senha_id}',args.token,verify=verify),ensure_ascii=False))
+                    info=call(args.url,'GET',f'/api/v1/senhas/{args.senha_id}',args.token,verify=verify)
+                    if painel:desenhar_painel(args.posto,info,aviso=aviso)
+                    else:print(json.dumps(info,ensure_ascii=False))
+                    aviso=None
                 while True:
                     try:
                         message=ws.recv()
@@ -70,18 +123,26 @@ def follow(args,verify):
                     if not message:raise RuntimeError('Canal encerrado')
                     event=json.loads(message)
                     if event.get('posto_id')!=args.posto:continue
-                    print('Evento:',json.dumps(event,ensure_ascii=False))
+                    if not painel:print('Evento:',json.dumps(event,ensure_ascii=False))
                     if args.senha_id and event.get('tipo')=='FILA_ATUALIZADA':
-                        print('Estado:',json.dumps(call(args.url,'GET',f'/api/v1/senhas/{args.senha_id}',args.token,verify=verify),ensure_ascii=False))
+                        info=call(args.url,'GET',f'/api/v1/senhas/{args.senha_id}',args.token,verify=verify)
+                        if painel:desenhar_painel(args.posto,info,event)
+                        else:print('Estado:',json.dumps(info,ensure_ascii=False))
             finally:ws.close()
         except KeyboardInterrupt:return
         except Exception as e:
-            print(f'Conexão indisponível: {e}; reconectando em 3 segundos...',file=sys.stderr)
-            time.sleep(3)
+            atraso=backoff(falhas);falhas+=1
+            aviso=f'Conexão perdida ({e}); reconectado após {falhas} tentativa(s).'
+            print(f'Conexão indisponível: {e}; reconectando em {atraso:.1f} s (tentativa {falhas})...',file=sys.stderr)
+            time.sleep(atraso)
 
 
 def main():
     args=parser_builder().parse_args()
+    # Evita falha de codificação em consoles/redirecionamentos sem UTF-8.
+    for stream in (sys.stdout,sys.stderr):
+        try:stream.reconfigure(errors='replace')
+        except (AttributeError,ValueError):pass
     if args.inseguro:
         import urllib3
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
