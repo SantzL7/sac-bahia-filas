@@ -1,0 +1,37 @@
+# Segurança
+
+Este repositório é um **protótipo acadêmico com dados simulados**. Ele não guarda dados reais de cidadãos e não deve ser exposto à internet como serviço de produção.
+
+## Segredos
+
+- **Nenhuma credencial é versionada.** `scripts/setup_env.py` gera um `.env` local com senhas aleatórias (banco, RabbitMQ, segredo JWT e senha do atendente). O `.env` está no `.gitignore` e no `.dockerignore`.
+- `.env.example` contém apenas marcadores `CHANGE_ME`.
+- O `compose.yaml` se recusa a subir sem as variáveis obrigatórias (`${VAR:?...}`), o que evita senhas padrão.
+- Opcionalmente, `JWT_SECRET` e `STAFF_PASSWORD` podem vir do **AWS Secrets Manager** (ver README). O valor do segredo nunca é gravado no estado do Terraform.
+- Tokens não precisam ser colados na linha de comando: o cliente lê `SAC_TOKEN` do ambiente.
+
+## Controles implementados
+
+| Camada | Controle |
+|---|---|
+| Transporte | HTTPS/WSS (TLS 1.3) terminado no Traefik; a API não responde em HTTP puro fora da rede interna |
+| Cabeçalhos | HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; `X-Powered-By` desativado |
+| Rede | Rede `backend` marcada como `internal` (sem saída nem acesso do host); PostgreSQL e AMQP não publicam portas; painéis só em `127.0.0.1` |
+| Identidade | JWT HS256 com emissor, audiência e expiração de 2 h; rejeita `alg=none`, assinatura adulterada e token expirado |
+| Autorização (RBAC) | `CIDADAO` só consulta a própria senha; `ATENDENTE` só opera guichês do posto do token |
+| Entrada | Validação de IDs, categoria, UUID e `Idempotency-Key`; corpo JSON limitado a 20 KB; consultas SQL parametrizadas |
+| Contêineres | API e Worker rodam como usuário `node`, sem capabilities (`cap_drop: ALL`) e com `no-new-privileges`; a imagem só contém o código de runtime |
+| Cadeia de suprimentos | Dependências com versão exata e `package-lock.json`; CI roda `npm audit` (falha em alta/crítica) e varredura de segredos com gitleaks; Dependabot semanal |
+
+Testes automatizados de segurança: `scripts/security_test.py` (401/403, JWT adulterado/expirado/`alg=none`, escopo de posto, WSS e TLS) e `scripts/secrets_check.py` (procura segredos em arquivos e logs).
+
+## Limitações conhecidas
+
+- O certificado TLS local é autoassinado. A opção `--inseguro` do cliente existe **apenas** para `localhost`.
+- A comunicação entre os serviços internos (API ↔ PostgreSQL/RabbitMQ) usa a rede privada do Docker, sem mTLS.
+- O login de atendente usa uma credencial de demonstração por posto; não há MFA nem rotação automática de chaves.
+- Traefik e Dozzle leem o socket do Docker (`:ro`), o que é aceitável apenas em laboratório local.
+
+## Reportar um problema
+
+Abra uma issue sem incluir tokens, senhas ou conteúdo do `.env`.
