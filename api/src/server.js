@@ -7,6 +7,7 @@ const { log } = require('../../shared/log');
 const { validCategory, requestHash, estimateMinutes, samePosto } = require('../../shared/core');
 const {issueToken,verifyToken,bearer,equalSecret,authenticate}=require('./security');
 const {startSubscriber}=require('./rabbit');
+const {startHeartbeat}=require('../../shared/heartbeat');
 
 const app=express();
 app.disable('x-powered-by');
@@ -217,8 +218,9 @@ async function start(){
     throw new Error('JWT_SECRET (mínimo 32 caracteres) e STAFF_PASSWORD (mínimo 12) são obrigatórios');
   await pool.query('SELECT 1');
   const stopSubscriber=startSubscriber(notify);
+  const stopHeartbeat=startHeartbeat('api');
   server.listen(3000,'0.0.0.0',()=>log('info','api_listening',{port:3000,node:process.env.HOSTNAME||'local'}));
-  const stop=()=>{stopSubscriber();server.close(()=>pool.end().finally(()=>process.exit(0)))};
+  const stop=()=>{stopHeartbeat();stopSubscriber();server.close(()=>pool.end().finally(()=>process.exit(0)))};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }
 start().catch(e=>{log('error','api_startup_failed',{error:e.message});process.exit(1)});

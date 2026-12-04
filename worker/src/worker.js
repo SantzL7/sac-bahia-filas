@@ -1,7 +1,14 @@
 const {Pool}=require('pg');
 const amqp=require('amqplib');
+const fs=require('node:fs');
 const {log}=require('../../shared/log');
+const {backoffMs}=require('../../shared/core');
+const {startHeartbeat}=require('../../shared/heartbeat');
+let stopHeartbeat=()=>{};
 process.env.SERVICE_NAME='worker';
+// Batimento cardíaco: o healthcheck do Compose verifica se este arquivo foi tocado recentemente.
+const HEARTBEAT_FILE='/tmp/worker-heartbeat';
+const beat=()=>{try{fs.writeFileSync(HEARTBEAT_FILE,String(Date.now()))}catch{/* sem disco: healthcheck acusa */}};
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:4,connectionTimeoutMillis:2500});
 pool.on('error',e=>log('error','postgres_idle_error',{error:e.message}));
 let conn=null, pub=null, sub=null, active=false, shutdown=false;
@@ -27,9 +34,9 @@ const breaker=new CircuitBreaker();
 
 async function disconnect(){
   active=false;
-  try{await pub?.close()}catch{}
-  try{await sub?.close()}catch{}
-  try{await conn?.close()}catch{}
+  try{await pub?.close()}catch{/* canal já encerrado */}
+  try{await sub?.close()}catch{/* canal já encerrado */}
+  try{await conn?.close()}catch{/* conexão já encerrada */}
   pub=null;sub=null;conn=null;
 }
 async function connect(){
@@ -142,32 +149,44 @@ async function processMessage(msg){
           {headers:{attempts:attempts+1,reason:e.message},correlationId:correlationId||undefined});
         log('error','event_dead_letter',{error:e.message,attempts:attempts+1,correlation_id:correlationId});
       }else{
+        // Recuo exponencial com jitter por mensagem (limitado pelo TTL de 3 s da fila de retry).
+        const delay=backoffMs(attempts,1000,3000);
         await confirmSend(sub,'sac.events.retry',msg.content.toString('utf8'),
-          {headers:{attempts:attempts+1},correlationId:correlationId||undefined});
-        log('warn','event_retry_scheduled',{error:e.message,attempts:attempts+1,correlation_id:correlationId});
+          {headers:{attempts:attempts+1},expiration:String(delay),correlationId:correlationId||undefined});
+        log('warn','event_retry_scheduled',{error:e.message,attempts:attempts+1,retry_in_ms:delay,correlation_id:correlationId});
       }
       sub.ack(msg);
     }catch(republishError){
       log('error','retry_publish_failed',{error:republishError.message,correlation_id:correlationId});
-      try{sub.nack(msg,false,true)}catch{}
+      try{sub.nack(msg,false,true)}catch{/* canal caiu: o broker reentrega */}
     }
   }
 }
 async function run(){
   if(!process.env.DATABASE_URL||!process.env.AMQP_URL)throw new Error('DATABASE_URL e AMQP_URL obrigatórios');
+  log('info','worker_started');
+  stopHeartbeat=startHeartbeat('worker');
+  let falhas=0;
   while(!shutdown){
+    beat();
+    let espera=750;
     try{
       // Escoar eventos em lotes para não criar atrasos durante o teste de carga.
       for(let i=0;i<20&&!shutdown;i++){
         const wasPublished=await relayOutbox();
         if(!wasPublished)break;
       }
+      falhas=0;
     }
-    catch(e){log('warn','outbox_relay_retry',{error:e.message,breaker:breaker.state});}
-    await sleep(750);
+    catch(e){
+      // Recuo exponencial com jitter (até 5 s) enquanto o broker ou o banco estiverem fora.
+      espera=backoffMs(falhas,500,5000);falhas++;
+      log('warn','outbox_relay_retry',{error:e.message,breaker:breaker.state,attempt:falhas,retry_in_ms:espera});
+    }
+    await sleep(espera);
   }
 }
-async function stop(){shutdown=true;await disconnect();await pool.end();process.exit(0)}
+async function stop(){shutdown=true;stopHeartbeat();await disconnect();await pool.end();process.exit(0)}
 process.on('SIGTERM',()=>stop().catch(()=>process.exit(1)));
 process.on('SIGINT',()=>stop().catch(()=>process.exit(1)));
 run().catch(e=>{log('error','worker_crashed',{error:e.message});process.exit(1)});
