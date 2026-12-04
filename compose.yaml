@@ -35,20 +35,56 @@ services:
     restart: unless-stopped
     networks: [backend]
 
+  # Inicialização: cria/atualiza papéis de menor privilégio no PostgreSQL e termina.
+  db-init:
+    image: postgres:16-alpine
+    command: ["psql", "-q", "-f", "/sql/03-roles.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: sac
+      PGDATABASE: sac
+      PGPASSWORD: ${DB_PASSWORD}
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Execute python scripts/setup_env.py}
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Execute python scripts/setup_env.py}
+    volumes:
+      - ./database/03-roles.sql:/sql/03-roles.sql:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    networks: [backend]
+
+  # Inicialização: cria/atualiza usuários de menor privilégio no RabbitMQ e termina.
+  rabbit-init:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["sh", "/init-users.sh"]
+    environment:
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_API_PASSWORD: ${RABBITMQ_API_PASSWORD:?Execute python scripts/setup_env.py}
+      RABBITMQ_WORKER_PASSWORD: ${RABBITMQ_WORKER_PASSWORD:?Execute python scripts/setup_env.py}
+    volumes:
+      - ./infra/rabbitmq/init-users.sh:/init-users.sh:ro
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: "no"
+    networks: [backend]
+
   api:
     build: .
     environment:
       SERVICE_NAME: api
-      DATABASE_URL: postgres://sac:${DB_PASSWORD}@postgres:5432/sac
-      AMQP_URL: amqp://sac:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      DATABASE_URL: postgres://sac_api:${DB_API_PASSWORD}@postgres:5432/sac
+      AMQP_URL: amqp://sac_api:${RABBITMQ_API_PASSWORD}@rabbitmq:5672
       JWT_SECRET: ${JWT_SECRET:?Execute python scripts/setup_env.py}
       STAFF_PASSWORD: ${STAFF_PASSWORD:?Execute python scripts/setup_env.py}
       STAFF_USERNAME: ${STAFF_USERNAME:-atendente}
       AWS_SECRET_ID: ${AWS_SECRET_ID:-}
       AWS_REGION: ${AWS_REGION:-sa-east-1}
     depends_on:
-      postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      db-init: {condition: service_completed_successfully}
+      rabbit-init: {condition: service_completed_successfully}
     expose: ["3000"]
     labels:
       - traefik.enable=true
@@ -82,11 +118,11 @@ services:
     command: ["node", "worker/src/worker.js"]
     environment:
       SERVICE_NAME: worker
-      DATABASE_URL: postgres://sac:${DB_PASSWORD}@postgres:5432/sac
-      AMQP_URL: amqp://sac:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      DATABASE_URL: postgres://sac_worker:${DB_WORKER_PASSWORD}@postgres:5432/sac
+      AMQP_URL: amqp://sac_worker:${RABBITMQ_WORKER_PASSWORD}@rabbitmq:5672
     depends_on:
-      postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      db-init: {condition: service_completed_successfully}
+      rabbit-init: {condition: service_completed_successfully}
     # Duas instâncias competem pela outbox (FOR UPDATE SKIP LOCKED) e pela fila (deduplicação no banco).
     deploy:
       replicas: 2
