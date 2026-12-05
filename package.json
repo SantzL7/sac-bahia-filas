@@ -8,7 +8,7 @@
     "start:api": "node api/src/server.js",
     "start:worker": "node worker/src/worker.js",
     "test": "node --test tests/*.test.js",
-    "check": "node --check api/src/server.js && node --check api/src/security.js && node --check api/src/rabbit.js && node --check worker/src/worker.js && node --check shared/core.js && node --check shared/log.js && node --check shared/heartbeat.js && node --check scripts/check-aws-secret.js",
+    "check": "node --check api/src/server.js && node --check api/src/browser.js && node --check api/src/security.js && node --check api/src/rabbit.js && node --check worker/src/worker.js && node --check shared/core.js && node --check shared/log.js && node --check shared/heartbeat.js && node --check scripts/check-aws-secret.js && node --check frontend/app.js",
     "test:all": "npm run check && npm test",
     "lint": "eslint ."
   },

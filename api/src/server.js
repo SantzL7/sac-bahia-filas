@@ -8,6 +8,7 @@ const { validCategory, requestHash, estimateMinutes, samePosto } = require('../.
 const {issueToken,verifyToken,bearer,equalSecret,authenticate}=require('./security');
 const {startSubscriber}=require('./rabbit');
 const {startHeartbeat}=require('../../shared/heartbeat');
+const {browserHeaders,createBrowserRouter,installFrontend,authorizeWebSocket,selectWebSocketProtocol}=require('./browser');
 
 const app=express();
 app.disable('x-powered-by');
@@ -53,7 +54,9 @@ app.use((req,res,next)=>{
   res.once('finish',()=>log('info','http_request',{method:req.method,path:req.path,status:res.statusCode,duration_ms:Date.now()-start,correlation_id:req.correlationId}));
   next();
 });
+app.use(browserHeaders);
 app.use(express.json({limit:'20kb'}));
+app.use(createBrowserRouter({pool,authenticate,issueToken}));
 
 app.get('/health/live',(_req,res)=>res.json({status:'alive',node:process.env.HOSTNAME||'local'}));
 app.get('/health/ready',route(async(_req,res)=>{
@@ -116,10 +119,11 @@ app.post('/api/v1/postos/:id/senhas',route(async(req,res)=>{
 
 app.get('/api/v1/senhas/:id',authenticate,route(async(req,res)=>{
   if(!isUuid(req.params.id))throw httpError(400,'UUID inválido');
-  const r=await pool.query(`SELECT s.id,s.numero,s.categoria,s.status,s.posto_id,s.fila_id,s.guiche_id,
+  const r=await pool.query(`SELECT s.id,s.numero,s.categoria,s.status,s.posto_id,s.fila_id,s.guiche_id,desk.nome AS guiche_nome,
     p.media_atendimento_minutos,
     (SELECT COUNT(*)::int FROM guiches g WHERE g.posto_id=s.posto_id AND g.ativo) AS guiches_ativos
-    FROM senhas s JOIN postos p ON p.id=s.posto_id WHERE s.id=$1`,[req.params.id]);
+    FROM senhas s JOIN postos p ON p.id=s.posto_id
+    LEFT JOIN guiches desk ON desk.id=s.guiche_id AND desk.posto_id=s.posto_id WHERE s.id=$1`,[req.params.id]);
   if(!r.rowCount)throw httpError(404,'Senha inexistente');
   const s=r.rows[0],auth=req.auth;
   const canSee=(auth.role==='CIDADAO'&&auth.ticket_id===s.id)||(samePosto(auth,s.posto_id));
@@ -132,7 +136,7 @@ app.get('/api/v1/senhas/:id',authenticate,route(async(req,res)=>{
     ahead=q.rows[0].total;
   }
   res.json({senha_id:s.id,numero:s.numero,categoria:s.categoria,status:s.status,posto_id:s.posto_id,
-    guiche_id:s.guiche_id,posicao:s.status==='AGUARDANDO'?ahead+1:0,
+    guiche_id:s.guiche_id,guiche_nome:s.guiche_nome??null,posicao:s.status==='AGUARDANDO'?ahead+1:0,
     tempo_espera_minutos:s.status==='AGUARDANDO'?estimateMinutes(ahead,s.guiches_ativos,s.media_atendimento_minutos):0});
 }));
 
@@ -173,6 +177,7 @@ app.post('/api/v1/senhas/:id/finalizar',authenticate,route(async(req,res)=>{
   res.json(result);
 }));
 
+installFrontend(app);
 app.use((req,res)=>res.status(404).json({erro:'Rota não encontrada',correlation_id:req.correlationId}));
 app.use((error,req,res,_next)=>{
   const status=error.status||(error.code==='23505'?409:503);
@@ -181,17 +186,19 @@ app.use((error,req,res,_next)=>{
 });
 
 const server=http.createServer(app);
-const wss=new WebSocketServer({noServer:true});
+const wss=new WebSocketServer({noServer:true,handleProtocols:selectWebSocketProtocol});
+wss.on('headers',headers=>{
+  headers.push(`X-Node-ID: ${process.env.HOSTNAME||'local'}`);
+  headers.push('Cache-Control: no-store');
+});
 const clients=new Set();
 server.on('upgrade',(req,socket,head)=>{
   try{
-    if(new URL(req.url,'http://localhost').pathname!=='/ws')throw new Error('wrong_path');
-    const token=bearer(req);
-    const auth=verifyToken(token||'');
-    if(!['CIDADAO','ATENDENTE'].includes(auth.role)||!Number.isInteger(auth.posto_id))throw new Error('wrong_role');
+    const auth=authorizeWebSocket(req,verifyToken,bearer);
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,auth));
-  }catch{
-    socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');socket.destroy();
+  }catch(error){
+    const status=error.status===403?'403 Forbidden':'401 Unauthorized';
+    socket.write(`HTTP/1.1 ${status}\r\nX-Node-ID: ${process.env.HOSTNAME||'local'}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n`);socket.destroy();
   }
 });
 wss.on('connection',(ws,auth)=>{
@@ -223,4 +230,5 @@ async function start(){
   const stop=()=>{stopHeartbeat();stopSubscriber();server.close(()=>pool.end().finally(()=>process.exit(0)))};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }
-start().catch(e=>{log('error','api_startup_failed',{error:e.message});process.exit(1)});
+if(require.main===module)start().catch(e=>{log('error','api_startup_failed',{error:e.message});process.exit(1)});
+module.exports={app,server,wss,pool,notify};

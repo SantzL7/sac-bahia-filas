@@ -10,5 +10,7 @@ RUN set -eu; \
 COPY api ./api
 COPY worker ./worker
 COPY shared ./shared
+COPY frontend ./frontend
+COPY openapi.yaml ./
 USER node
 CMD ["node", "api/src/server.js"]

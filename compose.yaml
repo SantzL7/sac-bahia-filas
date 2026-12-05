@@ -89,7 +89,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=sac-bahia_public
-      - traefik.http.routers.sac.rule=PathPrefix(`/api/`) || PathPrefix(`/health/`) || Path(`/ws`)
+      # A mesma origem HTTPS entrega a interface, a API e o WebSocket.
+      - traefik.http.routers.sac.rule=PathPrefix(`/`)
       - traefik.http.routers.sac.entrypoints=websecure
       - traefik.http.routers.sac.tls=true
       - traefik.http.routers.sac.middlewares=sac-seguranca,sac-retry

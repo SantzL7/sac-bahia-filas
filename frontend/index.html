@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123c38">
+  <meta name="description" content="Retire sua senha, acompanhe sua posição e organize o atendimento. Protótipo acadêmico de filas distribuídas.">
+  <title>SAC Filas — seu atendimento em tempo real</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Ir para o conteúdo</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#cidadao" aria-label="SAC Filas, início">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M6 8h20v5a3 3 0 0 0 0 6v5H6v-5a3 3 0 0 0 0-6V8Z" stroke="currentColor" stroke-width="2"/><path d="M20 9v3m0 3v3m0 3v2M10 13h5m-5 5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+        <span>SAC<span class="brand-light">Filas</span><small>BAHIA · PROTÓTIPO ACADÊMICO</small></span>
+      </a>
+      <nav class="main-nav" aria-label="Visões do sistema">
+        <button type="button" class="nav-item active" data-view="cidadao" data-testid="nav-cidadao" aria-current="page">Cidadão</button>
+        <button type="button" class="nav-item" data-view="atendimento" data-testid="nav-atendimento">Atendimento</button>
+        <button type="button" class="nav-item" data-view="apresentacao" data-testid="nav-apresentacao">Apresentação</button>
+      </nav>
+      <div class="header-status" id="api-status" aria-live="polite"><span class="status-dot"></span><span>Conectando à API</span></div>
+    </div>
+  </header>
+
+  <main id="main" class="page-shell">
+    <div id="connection-error" class="connection-banner" role="alert" hidden><div><strong>Não conseguimos acessar o sistema.</strong><span>Confira se os serviços estão em execução e tente novamente.</span></div><button type="button" class="button button-small button-white" id="retry-connection">Tentar novamente</button></div>
+
+    <section id="view-cidadao" class="view" aria-labelledby="citizen-heading">
+      <div class="page-intro">
+        <div><span class="eyebrow"><span class="tiny-line"></span> CUIDANDO DO SEU TEMPO</span><h1 id="citizen-heading">Acompanhe sua vez,<br><span>em tempo real.</span></h1><p>Escolha um posto, retire sua senha e acompanhe o atendimento de onde estiver.</p></div>
+        <div class="intro-note"><span class="note-icon" data-icon="spark"></span><div><strong>Uma atualização, na hora certa.</strong><span>O painel avisa quando chegar sua vez.</span></div></div>
+      </div>
+
+      <div class="citizen-layout">
+        <section class="card request-card" aria-labelledby="request-heading">
+          <div class="section-heading"><span class="icon-tile" data-icon="ticket"></span><div><h2 id="request-heading">Retire sua senha</h2><p>Seu próximo atendimento começa aqui.</p></div></div>
+          <form id="citizen-form">
+            <label class="field-label" for="citizen-posto">Onde você quer ser atendido?</label>
+            <div class="select-wrap"><span class="field-icon" data-icon="pin"></span><select id="citizen-posto" name="posto" data-testid="citizen-posto" required disabled><option value="">Carregando postos…</option></select></div>
+            <div class="location-detail" id="citizen-location">Consultando os postos disponíveis.</div>
+            <fieldset class="category-field" data-testid="citizen-categoria"><legend class="field-label">Tipo de atendimento</legend>
+              <label class="category-option"><input type="radio" name="categoria" value="NORMAL" checked><span class="category-icon" data-icon="person"></span><span><strong>Convencional</strong><small>Atendimento pela ordem de chegada</small></span><span class="radio-visual"></span></label>
+              <label class="category-option"><input type="radio" name="categoria" value="PRIORITARIA"><span class="category-icon" data-icon="heart"></span><span><strong>Prioritário</strong><small>Fila com atendimento prioritário</small></span><span class="radio-visual"></span></label>
+            </fieldset>
+            <p id="citizen-error" class="form-error" role="alert" hidden></p>
+            <button type="submit" class="button button-primary button-full" id="issue-ticket" data-testid="emitir-senha" disabled><span data-icon="ticket"></span><span>Retirar minha senha</span></button>
+            <p class="form-hint"><span data-icon="shield"></span> Sem cadastro. Sua senha fica neste navegador.</p>
+          </form>
+          <div class="queue-overview" id="citizen-queue"><div class="queue-header"><h3>Como está o posto</h3><button class="text-button" id="refresh-citizen" type="button"><span data-icon="refresh"></span> Atualizar</button></div><div class="queue-numbers"><div><strong id="queue-waiting">—</strong><span>aguardando</span></div><div><strong id="queue-estimate">—</strong><span>espera estimada</span></div><div><strong id="queue-desks">—</strong><span>guichês ativos</span></div></div><small class="muted" id="queue-updated">Os tempos são estimativas simuladas.</small></div>
+        </section>
+
+        <section class="ticket-column" aria-labelledby="ticket-heading">
+          <div class="section-label"><h2 id="ticket-heading">Seu acompanhamento</h2><span class="live-label" id="citizen-stream" data-testid="citizen-ws-status"><span class="status-dot"></span> Aguardando senha</span></div>
+          <div id="citizen-ticket" aria-live="polite">
+            <div class="empty-ticket"><div class="ticket-illustration" aria-hidden="true"><div class="paper-ticket"><span class="paper-label">SUA PRÓXIMA VEZ</span><strong>N<span>001</span></strong><div class="paper-dashes"></div><span class="paper-mini">SAC FILAS · BAHIA</span></div><span class="floating-check" data-icon="check"></span></div><h3>Seu lugar na fila,<br>sem ficar no escuro.</h3><p>Retire uma senha ao lado. Aqui você verá sua posição, a estimativa de espera e o guichê de atendimento.</p><div class="empty-status"><span data-icon="bolt"></span> Atualizações por evento, em tempo real</div></div>
+          </div>
+          <div class="reassurance-strip"><span data-icon="bell"></span><p><strong>Pode ficar por aqui.</strong> Mantenha esta página aberta para acompanhar as mudanças no atendimento.</p></div>
+        </section>
+      </div>
+      <div class="steps-strip"><div><span data-icon="pin"></span><p><strong>Escolha seu posto</strong><span>Veja a fila antes de retirar sua senha.</span></p></div><div><span data-icon="ticket"></span><p><strong>Guarde sua vez</strong><span>Acompanhe tudo neste navegador.</span></p></div><div><span data-icon="bell"></span><p><strong>Vá ao guichê quando chamado</strong><span>O painel mostra quando chegar sua vez.</span></p></div></div>
+    </section>
+
+    <section id="view-atendimento" class="view" aria-labelledby="staff-heading" hidden>
+      <div class="page-intro compact-intro"><div><span class="eyebrow"><span class="tiny-line"></span> ÁREA DA EQUIPE</span><h1 id="staff-heading">Um atendimento<br><span>bem organizado.</span></h1><p>Chame a próxima senha e acompanhe os atendimentos do seu posto.</p></div><div class="intro-note"><span class="note-icon" data-icon="shield"></span><div><strong>Acesso por posto e por papel.</strong><span>As permissões são verificadas pela API.</span></div></div></div>
+      <div id="staff-login-panel" class="staff-login-layout">
+        <section class="card login-card"><div class="section-heading"><span class="icon-tile" data-icon="desk"></span><div><h2>Entrar no atendimento</h2><p>Use a credencial local da sua equipe.</p></div></div>
+          <form id="staff-form"><label class="field-label" for="staff-posto">Posto de atendimento</label><div class="select-wrap"><span class="field-icon" data-icon="pin"></span><select id="staff-posto" data-testid="staff-posto" required disabled><option value="">Carregando postos…</option></select></div><label class="field-label" for="staff-usuario">Usuário</label><input class="text-input" id="staff-usuario" data-testid="staff-usuario" name="username" autocomplete="username" value="atendente" required><label class="field-label" for="staff-senha">Senha</label><input class="text-input" id="staff-senha" data-testid="staff-senha" type="password" name="password" autocomplete="current-password" required><p id="staff-login-error" class="form-error" role="alert" hidden></p><button class="button button-primary button-full" data-testid="staff-login" type="submit"><span data-icon="lock"></span> Entrar no posto</button></form>
+        </section>
+        <aside class="login-aside"><span class="large-outline-icon" data-icon="desk"></span><span class="eyebrow">DO INÍCIO À CONCLUSÃO</span><h2>Mais clareza para<br>quem atende.</h2><p>Veja a fila do posto, escolha seu guichê e mantenha o cidadão informado a cada mudança.</p><div class="aside-feature"><span data-icon="check"></span> Chamadas sincronizadas com o painel</div><div class="aside-feature"><span data-icon="check"></span> Prioridade e ordem de chegada respeitadas</div><div class="aside-feature"><span data-icon="check"></span> Atendimento recuperado ao atualizar a página</div></aside>
+      </div>
+      <div id="staff-workspace" hidden>
+        <div class="workspace-toolbar"><div><strong id="staff-post-name">Posto</strong><span class="live-label" id="staff-stream"><span class="status-dot"></span> Conectando eventos</span></div><div><button type="button" id="refresh-staff" class="button button-small button-white"><span data-icon="refresh"></span> Atualizar</button><button type="button" id="staff-logout" class="text-button">Sair da conta</button></div></div>
+        <div class="staff-stats" id="staff-stats"></div>
+        <div class="staff-layout"><section class="card desk-card"><div class="section-heading"><span class="icon-tile" data-icon="desk"></span><div><h2>Seu guichê</h2><p>Conclua o atendimento antes de chamar o próximo.</p></div></div><label class="field-label" for="staff-guiche">Guichê de atendimento</label><div class="select-wrap"><span class="field-icon" data-icon="desk"></span><select id="staff-guiche" data-testid="staff-guiche"></select></div><div id="staff-current" aria-live="polite"></div><p id="staff-error" class="form-error" role="alert" data-testid="staff-error" hidden></p><button class="button button-primary button-full" id="call-next" data-testid="chamar-proxima" type="button"><span data-icon="bell"></span> Chamar próxima senha</button></section><section class="card active-card"><div class="card-title-row"><div><h2>Em atendimento no posto</h2><p>Senhas chamadas que ainda não foram finalizadas.</p></div><span class="count-chip" id="active-count">0</span></div><div id="active-list" class="active-list"></div></section></div>
+      </div>
+    </section>
+
+    <section id="view-apresentacao" class="view" aria-labelledby="presentation-heading" hidden>
+      <div class="page-intro compact-intro"><div><span class="eyebrow"><span class="tiny-line"></span> VEJA O SISTEMA EM AÇÃO</span><h1 id="presentation-heading">Uma fila.<br><span>Vários pontos de vista.</span></h1><p>Mostre a experiência do cidadão, as chamadas do posto e o caminho dos eventos.</p></div><button class="button button-white" type="button" id="fullscreen"><span data-icon="expand"></span> Tela cheia</button></div>
+      <div class="presentation-toolbar"><div class="segmented-control" role="tablist" aria-label="Conteúdo da apresentação"><button type="button" role="tab" id="tab-board" aria-selected="true" aria-controls="presentation-board" data-tab="board">Painel de chamadas</button><button type="button" role="tab" id="tab-lab" aria-selected="false" aria-controls="presentation-lab" data-tab="lab" data-testid="presentation-tab-lab">Bancada técnica</button></div><div class="board-selector"><label for="public-posto">Posto</label><div class="select-wrap"><select id="public-posto" data-testid="public-posto" disabled><option value="">Carregando…</option></select></div></div></div>
+      <div id="presentation-board" role="tabpanel" aria-labelledby="tab-board"><div class="board-shell"><div class="board-heading"><div><span class="eyebrow">PAINEL DE ATENDIMENTO</span><h2 id="board-post-name">Seu posto</h2></div><span class="live-label" id="public-stream" data-testid="public-ws-status"><span class="status-dot"></span> Conectando</span></div><div id="public-call" aria-live="polite"></div><div class="board-bottom"><div><span data-icon="bell"></span><span>Observe o número da sua senha e dirija-se ao guichê indicado.</span></div><span id="board-updated">Aguardando atualização</span></div></div><section class="card recent-calls"><div class="card-title-row"><div><h2>Últimas chamadas</h2><p>Histórico de chamadas deste posto.</p></div><button class="text-button" type="button" id="refresh-public"><span data-icon="refresh"></span> Atualizar</button></div><div id="recent-calls"></div></section></div>
+      <div id="presentation-lab" role="tabpanel" aria-labelledby="tab-lab" hidden>
+        <div class="lab-intro"><div><h2>O que acontece por trás do atendimento</h2><p>As evidências abaixo vêm das requisições e dos eventos desta sessão.</p></div><button class="button button-white button-small" id="download-evidence" type="button"><span data-icon="download"></span> Baixar registro</button></div>
+        <div class="lab-metrics" id="lab-metrics"></div>
+        <section class="card architecture-card"><div class="card-title-row"><div><h3>O caminho de uma atualização</h3><p>REST registra a operação. O evento retorna ao cliente por WebSocket.</p></div><span class="soft-tag">ARQUITETURA DO PROJETO</span></div><div class="architecture-flow"><div><span data-icon="screen"></span><strong>Cliente</strong><small>Navegador ou Python</small></div><span class="flow-connector"></span><div><span data-icon="layers"></span><strong>Traefik + APIs</strong><small>2 réplicas Node.js</small></div><span class="flow-connector"></span><div><span data-icon="database"></span><strong>PostgreSQL</strong><small>Senha + outbox</small></div><span class="flow-connector"></span><div><span data-icon="bolt"></span><strong>Workers + RabbitMQ</strong><small>Evento e fanout</small></div></div><div class="architecture-footer"><span data-icon="refresh"></span> O cliente recebe o evento e consulta o estado atual. Sem polling HTTP periódico.</div></section>
+        <div class="lab-tools"><section class="card lab-tool"><span class="icon-tile" data-icon="layers"></span><h3>Distribuição entre réplicas</h3><p>Envie 12 consultas pelo gateway e veja quais APIs responderam.</p><button class="button button-primary button-full" type="button" id="verify-replicas" data-testid="demo-verify-replicas">Verificar réplicas</button><div id="replicas-result" data-testid="demo-replicas-result" class="tool-result" aria-live="polite"></div></section><section class="card lab-tool"><span class="icon-tile" data-icon="bolt"></span><h3>Rajada concorrente</h3><p>Emita senhas simultâneas e confira a unicidade dos resultados.</p><div class="burst-options"><label for="burst-count">Quantidade</label><div class="select-wrap"><select id="burst-count"><option value="50">50 senhas</option><option value="100">100 senhas</option></select></div></div><button class="button button-primary button-full" type="button" id="run-burst" data-testid="demo-burst">Executar rajada</button><small class="tool-disclosure">Cria novas senhas simuladas no posto selecionado acima.</small><div id="burst-result" data-testid="demo-burst-result" class="tool-result" aria-live="polite"></div></section><section class="card lab-tool"><span class="icon-tile" data-icon="search"></span><h3>Rastreio de uma requisição</h3><p>Consulte um posto inexistente e localize o erro pelo Correlation ID.</p><button class="button button-primary button-full" type="button" id="trace-error">Gerar erro 404 rastreável</button><div id="trace-result" class="tool-result" aria-live="polite"></div></section></div>
+        <section class="card timeline-card"><div class="card-title-row"><div><h3>Registro desta sessão</h3><p>Requisições, eventos e identificadores, sem credenciais.</p></div><a class="text-button" id="logs-link" href="http://localhost:8081" target="_blank" rel="noopener noreferrer"><span data-icon="external"></span> Abrir Dozzle</a></div><div id="event-timeline" class="event-timeline" aria-live="polite"></div></section>
+        <p class="lab-limits"><span data-icon="info"></span> Escala manual, banco e gateway únicos. Os tempos medidos são desta sessão. Logs correlacionados não equivalem a tracing com spans.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer"><div><span class="footer-brand">SAC<span>Filas</span></span><p>Protótipo acadêmico de Sistemas Distribuídos. Dados simulados, sem vínculo com o SAC Bahia oficial.</p></div><span>Python + Node.js <span class="footer-separator">/</span> REST + WebSocket</span></footer>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

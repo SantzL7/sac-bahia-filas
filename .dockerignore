@@ -1,4 +1,4 @@
-# Só api/, worker/, shared/ e package*.json entram na imagem.
+# O Dockerfile copia api/, worker/, shared/, frontend/, openapi.yaml e package*.json.
 .git
 .github
 .env
