@@ -6,14 +6,22 @@ Protótipo de **Sistemas Distribuídos** (TDE — Parte 2, UNIFAN 2026.2) para e
 
 > **Protótipo acadêmico com dados simulados.** Não tem vínculo nem integração com o SAC Bahia oficial.
 
-**Em uma frase:** um cliente Python emite e acompanha senhas por **REST** e **WebSocket**; duas réplicas de uma API Node.js, atrás de um gateway **Traefik**, gravam tudo de forma transacional no **PostgreSQL**; um **Worker** publica os eventos no **RabbitMQ**, que avisa as réplicas em tempo real, **sem polling**.
+**Abra no navegador e use o sistema:** emita uma senha, acompanhe a posição, faça o atendimento e mostre os componentes da arquitetura. O frontend usa a API real por **HTTPS** e recebe atualizações por **WebSocket seguro**. Duas APIs Node.js, dois Workers, PostgreSQL, RabbitMQ e Traefik mantêm o fluxo distribuído. O cliente Python continua disponível para demonstrar a integração entre linguagens.
+
+**Windows:** com o Docker Desktop instalado, dê dois cliques em [`iniciar.bat`](iniciar.bat). O inicializador abre o Docker quando necessário, gera as credenciais locais que faltam, constrói os serviços e abre [https://localhost:8443](https://localhost:8443). Para mostrar o acesso de atendimento no seu console, execute `.\iniciar.bat -MostrarCredenciais` na raiz do projeto.
+
+![Interface do cidadão com senha real emitida no ambiente local de demonstração](docs/imagens/interface-cidadao.png)
+
+O [painel de chamadas](docs/imagens/interface-painel.png) e a bancada técnica ficam em **Apresentação**. Para gravar os três pontos de vista em abas separadas, abra [`Cidadão`](https://localhost:8443/cidadao), [`Atendimento`](https://localhost:8443/atendente) e [`Painel`](https://localhost:8443/painel).
+
+> Na primeira visita, o navegador pode pedir uma exceção para o certificado **autoassinado de desenvolvimento** em `localhost`. Confirme-a manualmente somente nesse endereço. O inicializador não instala certificados, não altera a confiança do Windows e não abre uma versão HTTP da aplicação.
 
 ## Sumário
 
 1. [Arquitetura](#1-arquitetura)
 2. [Caminho de uma senha pelo sistema](#2-caminho-de-uma-senha-pelo-sistema)
 3. [Como executar](#3-como-executar)
-4. [Usando o cliente](#4-usando-o-cliente)
+4. [Usando a interface e o cliente Python](#4-usando-a-interface-e-o-cliente-python)
 5. [API REST](#5-api-rest)
 6. [Testes](#6-testes)
 7. [Como o projeto atende ao barema](#7-como-o-projeto-atende-ao-barema)
@@ -27,7 +35,7 @@ Protótipo de **Sistemas Distribuídos** (TDE — Parte 2, UNIFAN 2026.2) para e
 
 ```mermaid
 flowchart LR
-  C["Cliente Python<br/>(CLI)"] -->|"HTTPS REST / WSS"| T["Traefik<br/>gateway TLS + descoberta"]
+  C["Navegador ou cliente Python<br/>(interfaces reais)"] -->|"HTTPS REST / WSS"| T["Traefik<br/>gateway TLS + descoberta"]
   T --> A1["API Node.js<br/>réplica 1"]
   T --> A2["API Node.js<br/>réplica 2"]
   A1 -->|"SQL (transação)"| P[("PostgreSQL<br/>fonte da verdade")]
@@ -40,18 +48,19 @@ flowchart LR
   A2 -.->|"WebSocket"| C
 ```
 
-São **sete processos independentes** (duas APIs e dois Workers), que só conversam pela rede:
+O núcleo tem **sete contêineres persistentes**: duas APIs, dois Workers, PostgreSQL, RabbitMQ e Traefik. Navegador e cliente Python são clientes opcionais, fora dessa contagem. O Dozzle adiciona um contêiner para logs. `db-init` e `rabbit-init` são tarefas de inicialização que encerram com sucesso depois de configurar os acessos.
 
 | Componente | Tecnologia | Papel |
 |---|---|---|
-| Cliente | Python 3 (`requests`, `websocket-client`) | Linha de comando para cidadão e atendente |
+| Frontend | HTML, CSS e JavaScript | Cidadão, Atendimento e Apresentação no navegador, servido pelas próprias APIs |
+| Cliente Python (opcional) | Python 3 (`requests`, `websocket-client`) | Os mesmos fluxos por linha de comando, demonstrando interoperabilidade |
 | Gateway | Traefik v3 | Termina TLS, descobre as réplicas da API pelo Docker e balanceia a carga |
 | API (×2) | Node.js 22 + Express + `ws` | Regras de negócio REST, autenticação JWT e envio de eventos via WebSocket |
 | Banco | PostgreSQL 16 | Senhas, filas, guichês e tabela de eventos (*outbox*) |
 | Worker (×2) | Node.js 22 | Publica a outbox no RabbitMQ, processa eventos, faz retry/DLQ e tem Circuit Breaker. As duas instâncias competem pelo trabalho sem duplicar |
 | Broker | RabbitMQ 3.13 | Filas duráveis, fila de retentativa, fila de mensagens mortas (DLQ) e fanout |
 
-**Redes:** `public` (gateway ↔ API) e `backend` (API/Worker ↔ banco/broker). A rede `backend` é **interna**: banco e broker não ficam acessíveis de fora. Os serviços se encontram pelo **DNS interno do Docker** (`postgres`, `rabbitmq`); não há IP fixo no código.
+**Redes:** `public` (gateway ↔ API) e `backend` (API/Worker ↔ banco/broker). A rede `backend` é **interna**. As portas de banco e AMQP não são publicadas no host; o painel de administração do RabbitMQ é publicado somente em `127.0.0.1:15672`. Os serviços se encontram pelo **DNS interno do Docker** (`postgres`, `rabbitmq`); não há IP fixo no código. Interface, REST e WebSocket usam a mesma origem HTTPS em `localhost:8443`.
 
 Detalhes de consistência, falhas e decisões: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
@@ -60,7 +69,7 @@ Detalhes de consistência, falhas e decisões: [`docs/ARQUITETURA.md`](docs/ARQU
 ```mermaid
 sequenceDiagram
   autonumber
-  participant C as Cliente Python
+  participant C as Navegador ou Python
   participant T as Traefik
   participant A as API (réplica 1 ou 2)
   participant DB as PostgreSQL
@@ -91,48 +100,91 @@ Ideias principais:
 
 ## 3. Como executar
 
-**Pré-requisitos:** Docker Desktop (Compose v2) e Python 3.10+. A primeira execução baixa imagens e pacotes e precisa de internet. Nenhuma conta de nuvem é necessária.
+### Windows: um clique ou um comando
 
-**1. Gerar as credenciais locais** (cria um `.env` com senhas aleatórias e mostra a senha do atendente; se o `.env` já existir, só acrescenta as chaves que faltam):
+**Pré-requisito:** Docker Desktop instalado, com Compose v2 e contêineres Linux disponíveis. O frontend não exige Python, Node.js ou npm instalados no Windows. A primeira construção baixa imagens e pacotes e precisa de internet. Nenhuma conta de nuvem é necessária.
 
-```powershell
-py scripts/setup_env.py
-```
-
-**2. Subir o sistema com duas réplicas da API:**
+Baixe o repositório ou faça o clone, abra a pasta e dê dois cliques em `iniciar.bat`. Pelo PowerShell, na raiz do projeto, o comando equivalente é:
 
 ```powershell
-docker compose up -d --build --scale api=2
-docker compose ps
+.\iniciar.bat
 ```
 
-**3. (Opcional) Abrir o painel de logs centralizados (Dozzle):**
+O inicializador procura o Docker no PATH e nas instalações padrão por usuário ou por máquina. Se o motor ainda não estiver pronto, tenta abrir o Docker Desktop e espera por até três minutos. Depois cria ou completa o `.env` com valores aleatórios, preservando as chaves existentes, e executa:
 
 ```powershell
-docker compose --profile observabilidade up -d logs
+docker compose --profile observabilidade up -d --build --scale api=2 --wait --wait-timeout 180
 ```
 
-**4. Instalar o cliente Python:**
+Após os serviços iniciarem, ele abre o navegador. Não é preciso executar o script como administrador. A instalação ou configuração inicial do próprio Docker pode exigir etapas do sistema operacional.
+
+**Primeiro acesso de Atendimento:** para consultar o usuário e a senha gerados, execute no seu terminal local:
+
+```powershell
+.\iniciar.bat -MostrarCredenciais
+```
+
+Esse parâmetro só mostra as credenciais em um console interativo. Não grave nem compartilhe essa parte da tela. Sem o parâmetro, a senha não é impressa. O `.env` fica fora do Git. Não copie os valores `CHANGE_ME` de `.env.example` para iniciar o ambiente.
+
+O certificado TLS de `localhost` é autoassinado. Na primeira visita a [https://localhost:8443](https://localhost:8443), use a opção do navegador para continuar nesse ambiente de desenvolvimento, se ela estiver disponível. O script não aceita o aviso automaticamente e não instala uma autoridade certificadora. Interface, REST e WebSocket continuam usando HTTPS/WSS.
+
+Para iniciar sem abrir uma aba, use o script diretamente:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\iniciar.ps1 -SemAbrirNavegador
+```
+
+O parâmetro `-ExecutionPolicy Bypass` vale apenas para esse processo do PowerShell. O inicializador não altera a política persistente do Windows.
+
+### Inicialização manual ou Linux/macOS
+
+Com Docker/Compose e Python 3.10+ disponíveis, a alternativa manual é:
+
+```shell
+python3 scripts/setup_env.py
+docker compose --profile observabilidade up -d --build --scale api=2 --wait --wait-timeout 180
+```
+
+No Windows, use `py` no lugar de `python3`. Abra o endereço HTTPS abaixo. Para gerar o `.env` sem imprimir a senha, acrescente `--quiet` ao comando Python. O cliente Python é opcional e só precisa ser instalado se vocês forem usá-lo.
+
+| Endereço | O que é |
+|---|---|
+| `https://localhost:8443` | Interface web: Cidadão, Atendimento e Apresentação |
+| `https://localhost:8443/health/ready` | Saúde da réplica que respondeu |
+| `https://localhost:8443/openapi.yaml` | Contrato OpenAPI para consulta ou importação no Postman |
+| `http://localhost:8081` | Dozzle: logs dos contêineres, iniciado pelo atalho Windows |
+| `http://localhost:15672` | Painel do RabbitMQ (usuário `sac`, senha no `.env`) |
+
+Os dois painéis administrativos HTTP são publicados apenas no loopback. Eles não substituem o acesso HTTPS da aplicação.
+
+**Desligar preservando as filas:** `docker compose down`. Volte a usar `iniciar.bat` para continuar. O inicializador não apaga volumes nem reinicia os dados de negócio. Evite `docker compose down -v`, que remove o banco e os dados simulados.
+
+Se o Docker não ficar pronto, abra o Docker Desktop, espere o motor iniciar e rode o atalho novamente. Mais detalhes da interface, autenticação e solução de problemas estão em [`docs/FRONTEND.md`](docs/FRONTEND.md).
+
+## 4. Usando a interface e o cliente Python
+
+### Interface web
+
+Abra [https://localhost:8443](https://localhost:8443). As três áreas usam os serviços reais do projeto:
+
+| Área | Uso |
+|---|---|
+| **Cidadão** | Escolher o posto e a categoria, emitir uma senha e acompanhar posição, estimativa e guichê |
+| **Atendimento** | Entrar com o acesso local, escolher posto e guichê, chamar a próxima senha e finalizar o atendimento |
+| **Apresentação** | Alternar entre **Painel de chamadas**, para exibir o atendimento, e **Bancada técnica**, para explicar a arquitetura e acompanhar evidências da API |
+
+Use duas abas ou janelas para a demonstração: mantenha o cidadão acompanhando a senha e faça a chamada no Atendimento. As mudanças chegam por WSS. O cliente consulta o estado após um evento ou uma reconexão; não executa polling periódico da fila. A emissão e as operações do atendente passam pelo mesmo contrato REST usado pelo Python.
+
+### Cliente Python opcional
+
+O cliente de terminal permanece disponível para a prova de interoperabilidade Python/Node.js. Instale-o apenas se for utilizá-lo:
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r cliente-python/requirements.txt
 ```
 
-No Linux/macOS, use `python3` no lugar de `py` e `.venv/bin/python` no lugar de `.\.venv\Scripts\python.exe`.
-
-| Endereço | O que é |
-|---|---|
-| `https://localhost:8443` | Gateway HTTPS/WSS (API e WebSocket) |
-| `https://localhost:8443/health/ready` | Saúde da réplica que respondeu |
-| `http://localhost:8081` | Dozzle: logs de todos os contêineres (opcional) |
-| `http://localhost:15672` | Painel do RabbitMQ (usuário `sac`, senha no `.env`) |
-
-> O certificado TLS local é autoassinado, por isso o cliente usa `--inseguro`. Essa opção existe **só para localhost**.
-
-**Desligar** (preservando os dados): `docker compose down`. O comando `docker compose down -v` também **apaga** o banco simulado.
-
-## 4. Usando o cliente
+No Linux/macOS, use `python3` no lugar de `py` e `.venv/bin/python` no lugar de `.\.venv\Scripts\python.exe`. A opção `--inseguro` abaixo é exclusiva do certificado autoassinado local; não deve ser usada em produção.
 
 Para encurtar os comandos, crie um alias no PowerShell:
 
@@ -192,12 +244,15 @@ Contrato completo em OpenAPI 3: [`openapi.yaml`](openapi.yaml), validado na CI.
 | GET | `/health/ready` | público | Réplica conectada ao banco (usado pelo Traefik) |
 | GET | `/api/v1/postos` | público | Lista os postos |
 | GET | `/api/v1/postos/{id}/fila` | público | Tamanho da fila e `tempo_espera_minutos` |
+| GET | `/api/v1/postos/{id}/guiches` | JWT atendente do posto | Lista os guichês reais cadastrados |
+| GET | `/api/v1/postos/{id}/atendimentos` | JWT atendente do posto | Recupera os atendimentos ainda não finalizados |
+| GET | `/api/v1/postos/{id}/painel` | público | Chamadas do posto e token de leitura restrito ao painel |
 | POST | `/api/v1/postos/{id}/senhas` | público + `Idempotency-Key` | Emite uma senha e devolve o token do cidadão |
 | POST | `/api/v1/auth/atendente` | usuário/senha | Gera o JWT do atendente para um posto |
 | GET | `/api/v1/senhas/{id}` | JWT cidadão (a própria) ou atendente (do posto) | Consulta a senha |
 | POST | `/api/v1/guiches/{id}/chamar` | JWT atendente do posto | Chama a próxima senha (prioritárias primeiro, depois FIFO) |
 | POST | `/api/v1/senhas/{id}/finalizar` | JWT atendente do posto | Finaliza uma senha chamada |
-| GET | `/ws` | JWT no handshake | WebSocket com eventos do posto |
+| GET | `/ws` | JWT no handshake | WebSocket com eventos do posto, no navegador ou no Python |
 
 Códigos de erro: `400` (entrada inválida), `401` (sem token ou token inválido), `403` (fora do escopo), `404`, `409` (conflito de idempotência ou de estado) e `503` (dependência indisponível). Toda resposta traz `X-Correlation-ID`.
 
@@ -212,6 +267,8 @@ npm run lint                         # análise estática (ESLint)
 py -m compileall -q cliente-python scripts
 ruff check cliente-python scripts    # análise estática Python (pip install ruff)
 ```
+
+O QA opcional do frontend usa Playwright contra o ambiente real: fluxo completo, telas móveis, bancada e recuperação de respostas perdidas. Sem `--run`, os scripts `frontend_e2e.cjs` e `frontend_recovery_e2e.cjs` apenas exibem o plano, sem requisições. Pré-requisitos, comandos `--run`, `--lab-only` e `--burst`, efeitos nos dados e relatórios estão no [guia de QA da interface](docs/FRONTEND.md#qa-do-frontend-no-navegador).
 
 **Testes de bancada** (com o sistema rodando e `--scale api=2`). Cada script termina com `PASS` ou `FAIL` e altera apenas os dados simulados. A CI também roda a maioria deles na etapa `ponta-a-ponta`, que sobe o sistema completo no runner do GitHub.
 
@@ -246,13 +303,13 @@ Exemplo: `.\.venv\Scripts\python.exe scripts/burst.py 100`. Resultados registrad
 
 | Critério | Como é atendido | Onde ver |
 |---|---|---|
-| **C1** Comunicação | REST com contrato OpenAPI (Python ↔ Node), mensageria AMQP (RabbitMQ) e WebSocket no lugar de polling; timeouts e reconexão automática | `openapi.yaml`, `worker/src/worker.js`, `websocket_test.py` |
+| **C1** Comunicação | Navegador e Python usam REST com contrato OpenAPI, AMQP (RabbitMQ) e WebSocket no lugar de polling; timeouts e reconexão automática | `frontend/`, `openapi.yaml`, `worker/src/worker.js`, `websocket_test.py` |
 | **C2** Concorrência e carga | 2 réplicas da API balanceadas pelo Traefik e 2 Workers competindo pela fila (`SKIP LOCKED` + deduplicação), pool de conexões, trava transacional + `UNIQUE` + idempotência | `burst.py 100`, `concurrent_calls.py`, `balancing.py` |
 | **C3** Tolerância a falhas | Outbox, **retry com recuo exponencial e jitter**, DLQ, **Circuit Breaker**, retry no gateway, **detector de falhas por heartbeat**, health checks em todos os serviços; consistência forte no banco e eventual nas notificações | `chaos.py`, `broker_chaos.py`, `dlq.py`, `circuit_breaker_test.py` |
-| **C4** Nomes e roteamento | DNS do Docker; Traefik descobre as réplicas dinamicamente pelas labels e roteia por caminho (`/api`, `/health`, `/ws`) | `compose.yaml`, `balancing.py` |
+| **C4** Nomes e roteamento | DNS do Docker; Traefik descobre as réplicas pelas labels e entrega interface, API e WebSocket pela mesma origem HTTPS | `compose.yaml`, `balancing.py` |
 | **C5** Segurança | TLS 1.3, JWT + RBAC por posto, rede interna isolada, segredos fora do Git e no **AWS Secrets Manager**, **usuários restritos por serviço** no PostgreSQL e no RabbitMQ, contêineres sem privilégios | [`SECURITY.md`](SECURITY.md), `security_test.py`, `privilege_test.py` |
 | **C6** Observabilidade | Logs JSON com nível, serviço e `correlation_id` propagado ponta a ponta; logs centralizados no Dozzle; access log JSON do Traefik | `tracing.py`, `telemetry_test.py` |
-| **C7** DevOps | Um comando para subir tudo, CI em duas etapas (validação estática e **testes de ponta a ponta com o sistema inteiro no ar**), Terraform do Secrets Manager e Dependabot | `.github/`, `infra/terraform/` |
+| **C7** DevOps | Inicializador Windows e Compose, CI em duas etapas (validação estática e **testes de ponta a ponta com o sistema inteiro no ar**), Terraform do Secrets Manager e Dependabot | `iniciar.bat`, `scripts/iniciar.ps1`, `.github/`, `infra/terraform/` |
 | **C8** Demonstração | Roteiro da apresentação e dos testes de caos | [`docs/APRESENTACAO.md`](docs/APRESENTACAO.md) |
 
 ### Resposta ao feedback da Parte 1 (Equipe 4)
@@ -282,17 +339,19 @@ Como reproduzir:
 
 ```text
 api/src/            API REST + WebSocket (server.js, security.js, rabbit.js)
+frontend/           Interface web de Cidadão, Atendimento e Apresentação
 worker/src/         Worker: relay da outbox, consumidor, retry/DLQ e Circuit Breaker
 shared/             Regras de negócio puras e logger JSON
 cliente-python/     Cliente de linha de comando
 database/           Esquema SQL, dados simulados e papéis restritos (03-roles.sql)
-scripts/            Testes de bancada (carga, caos, tracing, segurança)
+scripts/            Inicialização Windows e testes de bancada
 tests/              Testes unitários
 infra/terraform/    Secrets Manager + política IAM mínima
 infra/rabbitmq/     Criação dos usuários restritos do RabbitMQ
 docs/               Arquitetura, requisitos, testes e roteiro da apresentação
 openapi.yaml        Contrato da API
 compose.yaml        Orquestração local (compose.aws.yaml para o modo AWS)
+iniciar.bat         Atalho Windows para construir, iniciar e abrir a interface
 ```
 
 ## 10. Limitações conhecidas

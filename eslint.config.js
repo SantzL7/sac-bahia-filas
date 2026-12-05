@@ -3,7 +3,7 @@ const js = require('@eslint/js');
 const globals = require('globals');
 
 module.exports = [
-  { ignores: ['node_modules/**', 'scripts/rajada_k6.js'] },
+  { ignores: ['node_modules/**', '.venv/**', 'scripts/rajada_k6.js'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],
@@ -15,5 +15,9 @@ module.exports = [
       'no-implied-eval': 'error',
       'no-new-func': 'error',
     },
+  },
+  {
+    files: ['frontend/**/*.js'],
+    languageOptions: { sourceType: 'module', globals: { ...globals.browser } },
   },
 ];

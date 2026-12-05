@@ -1,8 +1,13 @@
 openapi: 3.0.3
 info:
   title: SAC Bahia — protótipo acadêmico distribuído
-  version: 1.0.0
-  description: Dados sintéticos. Não há vínculo nem integração com o SAC Bahia oficial.
+  version: 1.1.0
+  description: |
+    Dados sintéticos. Não há vínculo nem integração com o SAC Bahia oficial.
+    Interface web e API compartilham a origem HTTPS do gateway. Todas as respostas
+    HTTP identificam a réplica em X-Node-ID. As rotas /api/ e /health/ usam
+    Cache-Control: no-store. Os arquivos estáticos usam no-cache com ETag para
+    revalidação, e o HTML não é armazenado. /openapi.yaml disponibiliza este contrato.
 servers:
   - url: https://localhost:8443
     description: Traefik local; certificado de desenvolvimento
@@ -12,6 +17,12 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: JWT de cidadão ou atendente. O token PAINEL é somente para notificações agregadas via WebSocket.
+    BrowserWebSocket:
+      type: apiKey
+      in: header
+      name: Sec-WebSocket-Protocol
+      description: 'Navegador envia sac.v1, bearer.<JWT>. O servidor negocia somente sac.v1 e nunca devolve a credencial.'
   parameters:
     Posto:
       name: id
@@ -55,7 +66,7 @@ components:
         reutilizada: {type: boolean}
     SenhaStatus:
       type: object
-      required: [senha_id,numero,categoria,status,posto_id,posicao,tempo_espera_minutos]
+      required: [senha_id,numero,categoria,status,posto_id,posicao,tempo_espera_minutos,guiche_nome]
       properties:
         senha_id: {type: string, format: uuid}
         numero: {type: integer}
@@ -63,6 +74,7 @@ components:
         status: {type: string, enum: [AGUARDANDO,CHAMADA,FINALIZADA]}
         posto_id: {type: integer}
         guiche_id: {type: integer,nullable: true}
+        guiche_nome: {type: string, nullable: true, description: Nome cadastrado do guichê; pode diferir do ID global. Null enquanto não houver guichê atribuído.}
         posicao: {type: integer}
         tempo_espera_minutos: {type: integer,nullable: true}
     Chamada:
@@ -74,6 +86,52 @@ components:
         categoria: {type: string, enum: [NORMAL, PRIORITARIA]}
         status: {type: string, enum: [CHAMADA]}
         guiche_id: {type: integer}
+    Guiche:
+      type: object
+      required: [id, posto_id, nome, ativo]
+      properties:
+        id: {type: integer}
+        posto_id: {type: integer}
+        nome: {type: string}
+        ativo: {type: boolean}
+    Atendimento:
+      type: object
+      required: [id, senha_id, posto_id, numero, categoria, status, guiche_id, chamada_em, criada_em]
+      properties:
+        id: {type: string, format: uuid}
+        senha_id: {type: string, format: uuid, description: Alias de id para consulta e finalização}
+        posto_id: {type: integer}
+        numero: {type: integer}
+        categoria: {type: string, enum: [NORMAL, PRIORITARIA]}
+        status: {type: string, enum: [CHAMADA]}
+        guiche_id: {type: integer}
+        chamada_em: {type: string, format: date-time}
+        criada_em: {type: string, format: date-time}
+    ChamadaPublica:
+      type: object
+      additionalProperties: false
+      required: [numero, categoria, guiche_id, guiche_nome, chamada_em, status]
+      properties:
+        numero: {type: integer}
+        categoria: {type: string, enum: [NORMAL, PRIORITARIA]}
+        guiche_id: {type: integer}
+        guiche_nome: {type: string, nullable: true, description: Nome de exibição do guichê cadastrado no posto; o ID não representa sua numeração local.}
+        chamada_em: {type: string, format: date-time}
+        status: {type: string, enum: [CHAMADA, FINALIZADA]}
+    Painel:
+      type: object
+      required: [posto_id, chamadas, token_painel, expira_em_segundos]
+      properties:
+        posto_id: {type: integer}
+        chamadas:
+          type: array
+          maxItems: 10
+          description: Dez chamadas mais recentes, inclusive atendimentos já finalizados, em ordem de chamada decrescente. Sem UUIDs nem dados pessoais.
+          items: {$ref: '#/components/schemas/ChamadaPublica'}
+        token_painel:
+          type: string
+          description: JWT PAINEL restrito às notificações agregadas deste posto. Não permite consultar senhas individuais nem operar o atendimento.
+        expira_em_segundos: {type: integer, enum: [7200]}
   responses:
     BadRequest:
       description: Parâmetros inválidos
@@ -177,6 +235,72 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/postos/{id}/guiches:
+    parameters:
+      - $ref: '#/components/parameters/Posto'
+    get:
+      summary: Listar guichês do posto autorizado
+      description: Apenas ATENDENTE do mesmo posto. Inclui guichês inativos, identificados pelo campo ativo.
+      security: [{BearerAuth: []}]
+      responses:
+        '200':
+          description: Guichês em ordem crescente de id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [posto_id, guiches]
+                properties:
+                  posto_id: {type: integer}
+                  guiches:
+                    type: array
+                    items: {$ref: '#/components/schemas/Guiche'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/postos/{id}/atendimentos:
+    parameters:
+      - $ref: '#/components/parameters/Posto'
+    get:
+      summary: Recuperar atendimentos chamados e ainda não finalizados
+      description: Apenas ATENDENTE do mesmo posto. Recupera o estado após atualizar a página, com chamada_em decrescente e número decrescente como desempate.
+      security: [{BearerAuth: []}]
+      responses:
+        '200':
+          description: Senhas no estado CHAMADA
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [posto_id, atendimentos]
+                properties:
+                  posto_id: {type: integer}
+                  atendimentos:
+                    type: array
+                    items: {$ref: '#/components/schemas/Atendimento'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/postos/{id}/painel:
+    parameters:
+      - $ref: '#/components/parameters/Posto'
+    get:
+      summary: Consultar painel público e obter token de notificações
+      description: |
+        Retorna até dez chamadas recentes e um JWT PAINEL somente de leitura,
+        válido por duas horas e restrito ao posto. O navegador usa esse token no
+        subprotocolo do WebSocket; após FILA_ATUALIZADA ou reconexão, consulta
+        esta rota novamente para reconciliar o estado. Não usa polling periódico.
+      responses:
+        '200':
+          description: Chamadas públicas e credencial de leitura das notificações
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Painel'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/auth/atendente:
     post:
       summary: Autenticar atendente de demonstração no posto
@@ -254,9 +378,25 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
   /ws:
     get:
-      summary: Upgrade WebSocket; Authorization Bearer JWT no handshake
-      description: Canal wss de notificações do posto. O cliente consulta o estado verdadeiro por REST após o evento.
-      security: [{BearerAuth: []}]
+      summary: Canal WebSocket autenticado de notificações agregadas do posto
+      description: |
+        CLI mantém Authorization: Bearer JWT no handshake. No navegador, que não
+        permite esse cabeçalho, usar new WebSocket(url, ['sac.v1', 'bearer.' + JWT]).
+        O único subprotocolo devolvido é sac.v1; JWT nunca é devolvido nem aceito
+        na URL/query string. Se Origin estiver presente, seu host deve coincidir
+        com Host do pedido. Sem Origin, clientes CLI autenticados são aceitos.
+        Papéis aceitos: CIDADAO, ATENDENTE e PAINEL, sempre restritos ao posto
+        do token. CONECTADO informa posto_id e node; FILA_ATUALIZADA informa
+        posto_id, evento, correlation_id e em, sem senhas, tokens ou dados pessoais.
+        O cliente reconcilia o estado por REST após evento ou reconexão. O canal
+        não fornece replay nem garante entrega de notificações perdidas.
+      security: [{BearerAuth: []}, {BrowserWebSocket: []}]
       responses:
-        '101': {description: Switching Protocols}
-        '401': {description: JWT inválido}
+        '101':
+          description: Switching Protocols
+          headers:
+            Sec-WebSocket-Protocol:
+              description: Presente no fluxo de navegador; nunca contém o JWT
+              schema: {type: string, enum: [sac.v1]}
+        '401': {description: 'JWT ausente, inválido, expirado ou subprotocolo inválido'}
+        '403': {description: Origin não corresponde ao host do pedido}

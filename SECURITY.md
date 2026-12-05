@@ -15,16 +15,19 @@ Este repositório é um **protótipo acadêmico com dados simulados**. Ele não 
 | Camada | Controle |
 |---|---|
 | Transporte | HTTPS/WSS (TLS 1.3) terminado no Traefik; a API não responde em HTTP puro fora da rede interna |
-| Cabeçalhos | HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; `X-Powered-By` desativado |
+| Cabeçalhos | HSTS, CSP com scripts e estilos da própria origem, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; `X-Powered-By` desativado |
 | Rede | Rede `backend` marcada como `internal` (sem saída nem acesso do host); PostgreSQL e AMQP não publicam portas; painéis só em `127.0.0.1` |
 | Menor privilégio entre serviços | API e Worker usam **usuários próprios e restritos**, criados a cada subida pelos serviços `db-init` e `rabbit-init`. No PostgreSQL, `sac_api` e `sac_worker` não são superusuários e têm permissão só nas tabelas e colunas que usam: a API não apaga nada e não lê a tabela interna do Worker; o Worker não lê os dados das senhas. No RabbitMQ, a API só escuta notificações e não publica eventos de negócio, e nenhum dos dois acessa o painel de administração. O usuário administrador (`sac`) fica só para operação |
 | Identidade | JWT HS256 com emissor, audiência e expiração de 2 h; rejeita `alg=none`, assinatura adulterada e token expirado |
-| Autorização (RBAC) | `CIDADAO` só consulta a própria senha; `ATENDENTE` só opera guichês do posto do token |
+| Autorização (RBAC) | `CIDADAO` só consulta a própria senha; `ATENDENTE` só opera guichês do posto do token; `PAINEL` só recebe notificações agregadas do posto, sem acesso a senhas privadas ou operações de atendimento |
+| Navegador | Credenciais em memória e `sessionStorage` da aba; sem JWT em URLs. WebSocket usa `sac.v1` e uma credencial no subprotocolo de entrada, devolvendo apenas `sac.v1`. Origin deve corresponder ao host. Não registrar `Authorization` nem `Sec-WebSocket-Protocol` em proxies ou ferramentas de captura |
 | Entrada | Validação de IDs, categoria, UUID e `Idempotency-Key`; corpo JSON limitado a 20 KB; consultas SQL parametrizadas |
 | Contêineres | API e Worker rodam como usuário `node`, sem capabilities (`cap_drop: ALL`) e com `no-new-privileges`; a imagem só contém o código de runtime |
 | Cadeia de suprimentos | Dependências com versão exata e `package-lock.json`; CI roda `npm audit` (falha em alta/crítica) e varredura de segredos com gitleaks; Dependabot semanal |
 
 Testes automatizados de segurança: `scripts/security_test.py` (401/403, JWT adulterado/expirado/`alg=none`, escopo de posto, WSS e TLS), `scripts/privilege_test.py` (15 verificações de menor privilégio no PostgreSQL e no RabbitMQ) e `scripts/secrets_check.py` (procura segredos em arquivos e logs). Os dois primeiros também rodam na CI, com o sistema completo no ar.
+
+`tests/browser-api.test.js` verifica as novas rotas, os papéis, Origin, JWT expirado no handshake, ausência de credenciais no contrato público e os cabeçalhos do frontend. Os testes de navegador verificam os fluxos reais e a exportação de evidências sem credenciais; veja `docs/FRONTEND.md`.
 
 ## Limitações conhecidas
 
