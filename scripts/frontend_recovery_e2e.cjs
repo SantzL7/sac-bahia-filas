@@ -5,7 +5,7 @@
  *   node scripts/frontend_recovery_e2e.cjs --run
  * Optional: SAC_PLAYWRIGHT_MODULE, SAC_BROWSER_CHANNEL, SAC_URL, SAC_QA_OUTPUT.
  */
-/* global document, __dirname, process, console, URL, setTimeout, clearTimeout, setInterval, clearInterval */
+/* global document, __dirname, process, console, URL, setTimeout, clearTimeout */
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
